@@ -265,7 +265,11 @@ function createPicElement(
     const safeUrl = mediaCache.resolveExternal(node.externalUrl, {
       externalMedia: options.externalMedia,
     });
-    if (safeUrl) img.src = safeUrl;
+    if (!safeUrl) {
+      wrap.style.display = 'none';
+      return wrap;
+    }
+    img.src = safeUrl;
   } else if (node.packagePath) {
     asyncTasks.push(
       mediaCache
@@ -328,7 +332,14 @@ function createTableElement(node: PptxTableNode): HTMLElement {
       td.style.borderLeft = cell.borders?.left
         ? `${cell.borders.left.widthPx}px solid ${cell.borders.left.color}`
         : '1px solid rgba(0,0,0,0.15)';
-      if (cell.textBody) renderTextBody(cell.textBody, td);
+      if (cell.textBody) {
+        // Never set display:flex directly on <td> — it destroys HTML table column layout.
+        const inner = document.createElement('div');
+        inner.style.width = '100%';
+        inner.style.height = '100%';
+        renderTextBody(cell.textBody, inner);
+        td.appendChild(inner);
+      }
       tr.appendChild(td);
     }
     tbody.appendChild(tr);

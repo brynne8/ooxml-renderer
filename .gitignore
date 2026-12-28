@@ -3,4 +3,5 @@ dist
 tests/browser/dist
 test-results
 playwright-report
+screenshots
 .DS_Store

@@ -119,6 +119,7 @@ function renderInlineSync(
   mediaCache: MediaUrlCache,
   asyncTasks: Promise<void>[],
   options: DocxRenderOptions,
+  pageNumber = 1,
 ): Node {
   switch (item.kind) {
     case 'text': {
@@ -131,6 +132,14 @@ function renderInlineSync(
       const span = document.createElement(tag);
       span.textContent = item.text;
       applyRunStyle(span, item.style, undefined, item.text);
+      return span;
+    }
+    case 'field': {
+      const span = document.createElement('span');
+      span.className = 'ooxml-docx-field';
+      span.dataset.field = item.fieldName;
+      span.textContent = item.fieldName === 'PAGE' ? String(pageNumber) : item.fallbackText;
+      applyRunStyle(span, item.style, undefined, span.textContent);
       return span;
     }
     case 'deleted': {
@@ -162,10 +171,16 @@ function renderInlineSync(
     case 'hyperlink': {
       const a = document.createElement('a');
       a.href = item.href;
-      a.rel = 'noopener noreferrer';
-      a.target = '_blank';
+      if (item.href.startsWith('#')) {
+        // Internal TOC / bookmark links inherit document text color without blue underline.
+        a.style.color = 'inherit';
+        a.style.textDecoration = 'none';
+      } else {
+        a.rel = 'noopener noreferrer';
+        a.target = '_blank';
+      }
       for (const child of item.children) {
-        a.appendChild(renderInlineSync(child, mediaCache, asyncTasks, options));
+        a.appendChild(renderInlineSync(child, mediaCache, asyncTasks, options, pageNumber));
       }
       return a;
     }
@@ -176,11 +191,21 @@ function renderInlineSync(
       img.style.objectFit = 'contain';
       img.style.verticalAlign = 'bottom';
       if (item.alt) img.alt = item.alt;
+      if (item.floating && item.wrapMode === 'square') {
+        img.style.float = (item.posXPx ?? 0) > 150 ? 'right' : 'left';
+        img.style.margin = (item.posXPx ?? 0) > 150 ? '0 0 8px 12px' : '0 12px 8px 0';
+      } else if (item.floating && (item.posXPx !== undefined || item.posYPx !== undefined)) {
+        img.style.position = 'absolute';
+        img.style.left = `${item.posXPx ?? 0}px`;
+        img.style.top = `${item.posYPx ?? 0}px`;
+        img.style.zIndex = item.behindDoc ? '0' : '2';
+      }
       if (item.externalUrl) {
         const allowed = mediaCache.resolveExternal(item.externalUrl, {
           externalMedia: options.externalMedia,
         });
-        if (allowed) img.src = allowed;
+        if (!allowed) return document.createTextNode('');
+        img.src = allowed;
       } else if (item.packagePath) {
         asyncTasks.push(
           mediaCache
@@ -198,7 +223,12 @@ function renderInlineSync(
     case 'shape': {
       const wrapper = document.createElement('span');
       wrapper.style.display = 'inline-block';
-      wrapper.style.position = 'relative';
+      wrapper.style.position = item.floating ? 'absolute' : 'relative';
+      if (item.floating) {
+        wrapper.style.left = `${item.posXPx ?? 0}px`;
+        wrapper.style.top = `${item.posYPx ?? 0}px`;
+        wrapper.style.zIndex = '3';
+      }
       wrapper.style.width = `${item.widthPx}px`;
       wrapper.style.height = `${item.heightPx}px`;
       const svg = renderDrawingShapeSvg({
@@ -236,10 +266,20 @@ function renderParagraph(
   asyncTasks: Promise<void>[],
   options: DocxRenderOptions,
   section?: DocxSectionProps,
+  pageNumber = 1,
 ): HTMLElement {
   const el = document.createElement('p');
   el.dataset.rendererPath = p.path;
   el.style.margin = '0';
+  if (
+    p.inlines.some(
+      (it) =>
+        (it.kind === 'image' && it.floating && !it.wrapMode) ||
+        (it.kind === 'shape' && it.floating),
+    )
+  ) {
+    el.style.position = 'relative';
+  }
   if (p.pPr.alignment) el.style.textAlign = p.pPr.alignment;
   if (p.pPr.spaceBeforePt !== undefined) el.style.marginTop = `${p.pPr.spaceBeforePt}pt`;
   if (p.pPr.spaceAfterPt !== undefined) el.style.marginBottom = `${p.pPr.spaceAfterPt}pt`;
@@ -334,7 +374,7 @@ function renderParagraph(
   }
 
   for (const inline of p.inlines) {
-    el.appendChild(renderInlineSync(inline, mediaCache, asyncTasks, options));
+    el.appendChild(renderInlineSync(inline, mediaCache, asyncTasks, options, pageNumber));
   }
   if (p.inlines.length === 0 && !p.listMarker) {
     el.innerHTML = '&nbsp;';
@@ -352,6 +392,7 @@ function renderTable(
   el.dataset.rendererPath = tbl.path;
   el.style.borderCollapse = 'collapse';
   el.style.tableLayout = 'fixed';
+  el.style.breakInside = 'avoid';
   if (tbl.widthPx) el.style.width = `${tbl.widthPx}px`;
   else el.style.width = '100%';
 
@@ -378,6 +419,7 @@ function renderTable(
       if (cell.rowSpan > 1) td.rowSpan = cell.rowSpan;
       if (cell.widthPx) td.style.width = `${cell.widthPx}px`;
       if (cell.shadingColor) td.style.backgroundColor = cell.shadingColor;
+      if (cell.rPrOverride) applyRunStyle(td, cell.rPrOverride);
       if (cell.borders?.top) td.style.borderTop = `${cell.borders.top.widthPx}px ${cell.borders.top.style} ${cell.borders.top.color}`;
       if (cell.borders?.right) td.style.borderRight = `${cell.borders.right.widthPx}px ${cell.borders.right.style} ${cell.borders.right.color}`;
       if (cell.borders?.bottom) td.style.borderBottom = `${cell.borders.bottom.widthPx}px ${cell.borders.bottom.style} ${cell.borders.bottom.color}`;
@@ -488,7 +530,7 @@ export async function renderDocxDocument(
     return pageEl;
   };
 
-  const attachHeaderFooter = (pageEl: HTMLElement, sec: DocxSectionProps): void => {
+  const attachHeaderFooter = (pageEl: HTMLElement, sec: DocxSectionProps, pageNumber: number): void => {
     if (options.renderHeaders !== false && sec.headerRelId) {
       const header = doc.headers.get(sec.headerRelId);
       if (header) {
@@ -499,7 +541,9 @@ export async function renderDocxDocument(
         hdrEl.style.left = `${sec.margins.leftPx}px`;
         hdrEl.style.right = `${sec.margins.rightPx}px`;
         for (const blk of header.blocks) {
-          if (blk.kind === 'paragraph') hdrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options, sec));
+          if (blk.kind === 'paragraph') {
+            hdrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options, sec, pageNumber));
+          }
         }
         pageEl.appendChild(hdrEl);
       }
@@ -514,7 +558,9 @@ export async function renderDocxDocument(
         ftrEl.style.left = `${sec.margins.leftPx}px`;
         ftrEl.style.right = `${sec.margins.rightPx}px`;
         for (const blk of footer.blocks) {
-          if (blk.kind === 'paragraph') ftrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options, sec));
+          if (blk.kind === 'paragraph') {
+            ftrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options, sec, pageNumber));
+          }
         }
         pageEl.appendChild(ftrEl);
       }
@@ -561,6 +607,14 @@ export async function renderDocxDocument(
       const pageEl = createPageShell(sec, surfaces.length);
       const bodyEl = document.createElement('div');
       bodyEl.className = 'ooxml-docx-page-body';
+      if (sec.cols && sec.cols.num > 1) {
+        const hasWideTable = slice.blocks.some((b) => b.kind === 'table');
+        if (!hasWideTable) {
+          bodyEl.style.columnCount = String(sec.cols.num);
+          bodyEl.style.columnGap = `${sec.cols.spacePx}px`;
+          bodyEl.style.columnFill = 'auto';
+        }
+      }
       pageEl.appendChild(bodyEl);
       wrapper.appendChild(pageEl);
       const state = {
@@ -601,7 +655,8 @@ export async function renderDocxDocument(
           state.bodyEl.appendChild(fnArea);
         }
       }
-      attachHeaderFooter(state.pageEl, sec);
+      const pageNum = surfaces.length + 1;
+      attachHeaderFooter(state.pageEl, sec, pageNum);
       surfaces.push({
         index: surfaces.length,
         element: state.pageEl,
@@ -738,6 +793,12 @@ export async function renderDocxDocument(
   }
 
   await Promise.allSettled(asyncTasks);
+
+  // Backfill NUMPAGES fields now that total page count is known.
+  const totalPages = String(surfaces.length);
+  wrapper.querySelectorAll<HTMLElement>('.ooxml-docx-field[data-field="NUMPAGES"]').forEach((el) => {
+    el.textContent = totalPages;
+  });
 
   const sourceMap = new DomSourceMap(wrapper);
   const overlay = new DomOverlayLayer(wrapper, surfaces);

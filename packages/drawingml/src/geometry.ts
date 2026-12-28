@@ -90,21 +90,15 @@ export function presetGeometryToSvgPaths(
       ];
     }
     case 'noSmoking': {
-      const rx = w / 2;
-      const ry = h / 2;
-      const irx = rx * 0.72;
-      const iry = ry * 0.72;
-      const barThick = Math.min(w, h) * 0.14;
-      const cx = w / 2;
-      const cy = h / 2;
-      const dx = rx * 0.6;
-      const dy = ry * 0.6;
-      const nx = (-dy / Math.hypot(dx, dy || 1)) * (barThick / 2);
-      const ny = (dx / Math.hypot(dx, dy || 1)) * (barThick / 2);
+      // Exact Word ring + diagonal bar geometry (from docx-renderer preset-geometry.ts)
+      // scaled from 21600x21600 normalized space.
+      const sx = w / 21600;
+      const sy = h / 21600;
+      const p = (x: number, y: number): string => `${fmt(x * sx)},${fmt(y * sy)}`;
       return [
-        `M${fmt(rx)},0 A${fmt(rx)},${fmt(ry)} 0 1 1 ${fmt(rx)},${fmt(h)} A${fmt(rx)},${fmt(ry)} 0 1 1 ${fmt(rx)},0 Z ` +
-          `M${fmt(rx)},${fmt(ry - iry)} A${fmt(irx)},${fmt(iry)} 0 1 0 ${fmt(rx)},${fmt(ry + iry)} A${fmt(irx)},${fmt(iry)} 0 1 0 ${fmt(rx)},${fmt(ry - iry)} Z`,
-        `M${fmt(cx - dx + nx)},${fmt(cy - dy + ny)} L${fmt(cx + dx + nx)},${fmt(cy + dy + ny)} L${fmt(cx + dx - nx)},${fmt(cy + dy - ny)} L${fmt(cx - dx - nx)},${fmt(cy - dy - ny)} Z`,
+        `M${p(0, 10800)} A${fmt(10800 * sx)},${fmt(10800 * sy)} 0 1,0 ${p(21600, 10800)} A${fmt(10800 * sx)},${fmt(10800 * sy)} 0 1,0 ${p(0, 10800)} Z ` +
+          `M${p(2160, 10800)} A${fmt(8640 * sx)},${fmt(6480 * sy)} 0 1,0 ${p(19440, 10800)} A${fmt(8640 * sx)},${fmt(6480 * sy)} 0 1,0 ${p(2160, 10800)} Z`,
+        `M${p(4545, 1995)} L${p(19605, 17055)} L${p(17055, 19605)} L${p(1995, 4545)} Z`,
       ];
     }
     case 'triangle':

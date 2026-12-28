@@ -25,8 +25,11 @@ import {
   parseDrawingTheme,
   parseOuterShadow,
   parsePresetAdjustments,
+  resolveDrawingColorCss,
   resolveSchemeColorHex,
   resolveThemeFontToken,
+  type DrawingFill,
+  type DrawingStroke,
   type DrawingTheme,
 } from '@ooxml-renderer/drawingml';
 import { parseOmml } from '@ooxml-renderer/omml';
@@ -44,9 +47,31 @@ import type {
   DocxSectionProps,
   DocxStyleDef,
   DocxTable,
+  DocxTableBorders,
   DocxTableCell,
   DocxTableRow,
+  DocxTableStylePart,
 } from './model';
+
+const WPS_NS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
+const WPG_NS = 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup';
+const DOCX_MCE_OPTIONS = {
+  supportedNamespaces: new Set([WPS_NS, WPG_NS]),
+};
+
+/** Expand mc:AlternateContent AND unwrap w:sdt/w:sdtContent (TOC, footer fields, etc.). */
+function expandDocxChildren(parent: SafeXmlNode): SafeXmlNode[] {
+  const out: SafeXmlNode[] = [];
+  for (const child of expandMceChildren(parent, DOCX_MCE_OPTIONS)) {
+    if (child.localName === 'sdt') {
+      const content = child.child('sdtContent');
+      if (content.exists) out.push(...expandDocxChildren(content));
+    } else {
+      out.push(child);
+    }
+  }
+  return out;
+}
 
 export interface DocxParseOptions {
   zipLimits?: ZipParseLimits;
@@ -66,13 +91,17 @@ const DEFAULT_SECTION: DocxSectionProps = {
 };
 
 function normalizeHex(raw: string | undefined, theme?: DrawingTheme, themeColor?: string): string | undefined {
+  // Prefer Word's pre-computed explicit hex (w:fill / w:val) over raw themeColor,
+  // because w:fill already bakes in w:themeFillTint / w:themeFillShade.
+  if (raw && raw !== 'auto') {
+    const clean = raw.replace(/^#/, '');
+    if (/^[0-9a-fA-F]{6}$/.test(clean)) return `#${clean}`;
+  }
   if (themeColor) {
     const resolved = resolveSchemeColorHex(themeColor, theme);
     if (resolved) return `#${resolved}`;
   }
-  if (!raw || raw === 'auto') return undefined;
-  const clean = raw.replace(/^#/, '');
-  return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean}` : undefined;
+  return undefined;
 }
 
 function parseRunProps(node: SafeXmlNode, theme: DrawingTheme): DocxRunStyle {
@@ -236,6 +265,18 @@ function parseParagraphProps(node: SafeXmlNode, theme: DrawingTheme): DocxParagr
   return style;
 }
 
+function parseTableBorders(node: SafeXmlNode, theme: DrawingTheme): DocxTableBorders | undefined {
+  if (!node.exists) return undefined;
+  return {
+    top: parseBorder(node.child('top'), theme),
+    right: parseBorder(node.child('right'), theme),
+    bottom: parseBorder(node.child('bottom'), theme),
+    left: parseBorder(node.child('left'), theme),
+    insideH: parseBorder(node.child('insideH'), theme),
+    insideV: parseBorder(node.child('insideV'), theme),
+  };
+}
+
 function parseStyles(root: SafeXmlNode | null, theme: DrawingTheme): {
   styles: Map<string, DocxStyleDef>;
   defaultPPr: DocxParagraphStyle;
@@ -255,6 +296,35 @@ function parseStyles(root: SafeXmlNode | null, theme: DrawingTheme): {
       rawType === 'character' || rawType === 'table' || rawType === 'numbering'
         ? rawType
         : 'paragraph';
+
+    let tblBorders: DocxTableBorders | undefined;
+    let tblCellShading: string | undefined;
+    let tblStyleParts: Record<string, DocxTableStylePart> | undefined;
+
+    if (type === 'table') {
+      tblBorders = parseTableBorders(el.path('tblPr', 'tblBorders'), theme);
+      const tcShd = el.path('tcPr', 'shd');
+      if (tcShd.exists) {
+        tblCellShading = normalizeHex(tcShd.attr('w:fill'), theme, tcShd.attr('w:themeFill'));
+      }
+      const parts = el.children('tblStylePr');
+      if (parts.length > 0) {
+        tblStyleParts = {};
+        for (const part of parts) {
+          const pType = part.attr('w:type');
+          if (!pType) continue;
+          const pShd = part.path('tcPr', 'shd');
+          tblStyleParts[pType] = {
+            rPr: part.child('rPr').exists ? parseRunProps(part.child('rPr'), theme) : undefined,
+            shadingColor: pShd.exists
+              ? normalizeHex(pShd.attr('w:fill'), theme, pShd.attr('w:themeFill'))
+              : undefined,
+            borders: parseTableBorders(part.path('tcPr', 'tcBorders'), theme),
+          };
+        }
+      }
+    }
+
     styles.set(id, {
       id,
       type,
@@ -262,6 +332,9 @@ function parseStyles(root: SafeXmlNode | null, theme: DrawingTheme): {
       basedOn: el.child('basedOn').attr('w:val'),
       pPr: parseParagraphProps(el.child('pPr'), theme),
       rPr: parseRunProps(el.child('rPr'), theme),
+      tblBorders,
+      tblCellShading,
+      tblStyleParts,
     });
   }
 
@@ -299,8 +372,18 @@ function parseSectionProps(sectPr: SafeXmlNode): DocxSectionProps {
   if (!sectPr.exists) return structuredClone(DEFAULT_SECTION);
   const pgSz = sectPr.child('pgSz');
   const pgMar = sectPr.child('pgMar');
-  const headerRef = sectPr.child('headerReference');
-  const footerRef = sectPr.child('footerReference');
+  const headerRefs = sectPr.children('headerReference');
+  const footerRefs = sectPr.children('footerReference');
+  const headerRef =
+    headerRefs.find((r) => r.attr('w:type') === 'default') ?? headerRefs[0];
+  const footerRef =
+    footerRefs.find((r) => r.attr('w:type') === 'default') ?? footerRefs[0];
+  const colsNode = sectPr.child('cols');
+  const colsNum = colsNode.exists ? (colsNode.intAttr('w:num') ?? 1) : 1;
+  const cols =
+    colsNum > 1
+      ? { num: colsNum, spacePx: twipToPx(colsNode.numAttr('w:space') ?? 720) }
+      : undefined;
   const typeAttr = sectPr.child('type').attr('w:val');
   const sectionType =
     typeAttr === 'continuous' ||
@@ -341,10 +424,11 @@ function parseSectionProps(sectPr: SafeXmlNode): DocxSectionProps {
       headerPx: twipToPx(pgMar.numAttr('w:header') ?? 720),
       footerPx: twipToPx(pgMar.numAttr('w:footer') ?? 720),
     },
-    headerRelId: headerRef.attr('r:id'),
-    footerRelId: footerRef.attr('r:id'),
+    headerRelId: headerRef?.attr('r:id'),
+    footerRelId: footerRef?.attr('r:id'),
     type: sectionType,
     pageNumberStart,
+    cols,
     docGrid,
   };
 }
@@ -370,6 +454,37 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
   const widthPx = emuToPx(extent.numAttr('cx') ?? 914400);
   const heightPx = emuToPx(extent.numAttr('cy') ?? 914400);
 
+  let posXPx: number | undefined;
+  let posYPx: number | undefined;
+  let relativeH: string | undefined;
+  let relativeV: string | undefined;
+  let wrapMode: 'none' | 'square' | 'tight' | 'topAndBottom' | undefined;
+  const behindDoc = isFloating ? container.boolAttr('behindDoc', false) : undefined;
+  if (isFloating) {
+    const posH = container.child('positionH');
+    const posV = container.child('positionV');
+    if (posH.exists) {
+      relativeH = posH.attr('relativeFrom');
+      const off = posH.child('posOffset');
+      if (off.exists) {
+        const val = Number(off.textContent);
+        if (Number.isFinite(val)) posXPx = emuToPx(val);
+      }
+    }
+    if (posV.exists) {
+      relativeV = posV.attr('relativeFrom');
+      const off = posV.child('posOffset');
+      if (off.exists) {
+        const val = Number(off.textContent);
+        if (Number.isFinite(val)) posYPx = emuToPx(val);
+      }
+    }
+    if (container.child('wrapSquare').exists) wrapMode = 'square';
+    else if (container.child('wrapTight').exists || container.child('wrapThrough').exists) wrapMode = 'tight';
+    else if (container.child('wrapTopAndBottom').exists) wrapMode = 'topAndBottom';
+    else wrapMode = 'none';
+  }
+
   const graphicData = container.path('graphic', 'graphicData');
   const pic = graphicData.child('pic');
   if (pic.exists) {
@@ -381,7 +496,21 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
     if (!rel) return null;
     const alt = pic.path('nvPicPr', 'cNvPr').attr('descr');
     if (rel.targetMode === 'External') {
-      return { kind: 'image', relId, externalUrl: rel.target, widthPx, heightPx, alt, floating: isFloating };
+      return {
+        kind: 'image',
+        relId,
+        externalUrl: rel.target,
+        widthPx,
+        heightPx,
+        alt,
+        floating: isFloating,
+        posXPx,
+        posYPx,
+        relativeH,
+        relativeV,
+        wrapMode,
+        behindDoc,
+      };
     }
     return {
       kind: 'image',
@@ -391,6 +520,12 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
       heightPx,
       alt,
       floating: isFloating,
+      posXPx,
+      posYPx,
+      relativeH,
+      relativeV,
+      wrapMode,
+      behindDoc,
     };
   }
 
@@ -404,8 +539,25 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
     const customPaths = custGeom.exists
       ? customGeometryToSvgPaths(custGeom, widthPx, heightPx)
       : undefined;
-    const fill = parseDrawingFill(spPr, ctx.theme);
-    const stroke = parseDrawingStroke(spPr.child('ln'), ctx.theme);
+
+    const wpsStyle = wsp.child('style');
+    let styleFill: DrawingFill | null = null;
+    let styleStroke: DrawingStroke | null = null;
+    if (wpsStyle.exists) {
+      const fillRef = wpsStyle.child('fillRef');
+      if (fillRef.exists && (fillRef.intAttr('idx') ?? 0) > 0) {
+        const color = resolveDrawingColorCss(fillRef, ctx.theme);
+        if (color) styleFill = { kind: 'solid', color };
+      }
+      const lnRef = wpsStyle.child('lnRef');
+      if (lnRef.exists && (lnRef.intAttr('idx') ?? 0) > 0) {
+        const color = resolveDrawingColorCss(lnRef, ctx.theme);
+        if (color) styleStroke = { widthPx: 1, color };
+      }
+    }
+
+    const fill = parseDrawingFill(spPr, ctx.theme) ?? styleFill;
+    const stroke = parseDrawingStroke(spPr.child('ln'), ctx.theme) ?? styleStroke;
     const shadow = parseOuterShadow(spPr.child('effectLst'), ctx.theme);
     const text = wsp.findAll('t').map((t) => t.textContent).join('');
     return {
@@ -419,6 +571,9 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
       stroke,
       shadow,
       text: text || undefined,
+      floating: isFloating,
+      posXPx,
+      posYPx,
     };
   }
 
@@ -430,7 +585,7 @@ function parseRunInlines(runNode: SafeXmlNode, inheritedRPr: DocxRunStyle, ctx: 
   const mergedStyle: DocxRunStyle = { ...inheritedRPr, ...localRPr };
   const inlines: DocxInline[] = [];
 
-  for (const child of expandMceChildren(runNode)) {
+  for (const child of expandDocxChildren(runNode)) {
     switch (child.localName) {
       case 't': {
         const text = child.textContent;
@@ -477,11 +632,55 @@ function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): Do
   const rPr: DocxRunStyle = { ...inherited.rPr };
   const inlines: DocxInline[] = [];
 
-  for (const child of expandMceChildren(pNode)) {
+  let fieldPhase: 'none' | 'instr' | 'result' = 'none';
+  let fieldInstr = '';
+  for (const child of expandDocxChildren(pNode)) {
     switch (child.localName) {
-      case 'r':
+      case 'r': {
+        const fldChar = child.child('fldChar');
+        if (fldChar.exists) {
+          const type = fldChar.attr('w:fldCharType');
+          if (type === 'begin') {
+            fieldPhase = 'instr';
+            fieldInstr = '';
+          } else if (type === 'separate') {
+            fieldPhase = 'result';
+          } else if (type === 'end') {
+            fieldPhase = 'none';
+            fieldInstr = '';
+          }
+          break;
+        }
+        if (fieldPhase === 'instr') {
+          fieldInstr += child.child('instrText').textContent;
+          break;
+        }
+        if (fieldPhase === 'result') {
+          const trimmed = fieldInstr.trim().toUpperCase();
+          if (trimmed.startsWith('PAGE')) {
+            const localRPr = parseRunProps(child.child('rPr'), ctx.theme);
+            inlines.push({
+              kind: 'field',
+              fieldName: 'PAGE',
+              fallbackText: child.child('t').textContent,
+              style: { ...rPr, ...localRPr },
+            });
+            break;
+          }
+          if (trimmed.startsWith('NUMPAGES')) {
+            const localRPr = parseRunProps(child.child('rPr'), ctx.theme);
+            inlines.push({
+              kind: 'field',
+              fieldName: 'NUMPAGES',
+              fallbackText: child.child('t').textContent,
+              style: { ...rPr, ...localRPr },
+            });
+            break;
+          }
+        }
         inlines.push(...parseRunInlines(child, rPr, ctx));
         break;
+      }
       case 'hyperlink': {
         const relId = child.attr('r:id');
         const anchor = child.attr('w:anchor');
@@ -538,22 +737,42 @@ function parseTable(tblNode: SafeXmlNode, path: string, ctx: ParseContext): Docx
     .children('gridCol')
     .map((c) => twipToPx(c.numAttr('w:w') ?? 1440));
 
+  const tblStyleId = tblPr.child('tblStyle').attr('w:val');
+  const tblStyleDef = tblStyleId ? ctx.styles.get(tblStyleId) : undefined;
+  const tblLook = tblPr.child('tblLook');
+  const firstRowOn = tblLook.exists ? tblLook.boolAttr('w:firstRow', true) : true;
+  const lastRowOn = tblLook.exists ? tblLook.boolAttr('w:lastRow', false) : false;
+  const firstColOn = tblLook.exists ? tblLook.boolAttr('w:firstColumn', true) : true;
+  const lastColOn = tblLook.exists ? tblLook.boolAttr('w:lastColumn', false) : false;
+  const noHBand = tblLook.exists ? tblLook.boolAttr('w:noHBand', false) : false;
+
   const tblBordersNode = tblPr.child('tblBorders');
-  const defaultBorders = tblBordersNode.exists
-    ? {
-        top: parseBorder(tblBordersNode.child('top'), ctx.theme),
-        right: parseBorder(tblBordersNode.child('right'), ctx.theme),
-        bottom: parseBorder(tblBordersNode.child('bottom'), ctx.theme),
-        left: parseBorder(tblBordersNode.child('left'), ctx.theme),
-      }
-    : undefined;
+  const styleBorders = tblStyleDef?.tblBorders;
+  const localBorders = parseTableBorders(tblBordersNode, ctx.theme);
+  const defaultBorders: DocxTableBorders | undefined =
+    styleBorders || localBorders
+      ? {
+          top: localBorders?.top ?? styleBorders?.top,
+          right: localBorders?.right ?? styleBorders?.right,
+          bottom: localBorders?.bottom ?? styleBorders?.bottom,
+          left: localBorders?.left ?? styleBorders?.left,
+          insideH: localBorders?.insideH ?? styleBorders?.insideH,
+          insideV: localBorders?.insideV ?? styleBorders?.insideV,
+        }
+      : undefined;
 
   const rows: DocxTableRow[] = [];
   const trNodes = tblNode.children('tr');
+  const rowCount = trNodes.length;
   trNodes.forEach((tr, rIdx) => {
     const isHeader = tr.path('trPr', 'tblHeader').exists;
+    const isFirstRow = firstRowOn && rIdx === 0;
+    const isLastRow = lastRowOn && rIdx === rowCount - 1;
+    const dataRowIdx = firstRowOn ? rIdx - 1 : rIdx;
     const cells: DocxTableCell[] = [];
-    tr.children('tc').forEach((tc, cIdx) => {
+    const tcNodes = tr.children('tc');
+    const colCount = tcNodes.length;
+    tcNodes.forEach((tc, cIdx) => {
       const tcPr = tc.child('tcPr');
       const colSpan = Math.max(1, tcPr.child('gridSpan').intAttr('w:val') ?? 1);
       const vMerge = tcPr.child('vMerge');
@@ -563,19 +782,61 @@ function parseTable(tblNode: SafeXmlNode, path: string, ctx: ParseContext): Docx
         tcW.attr('w:type') === 'dxa' && tcW.numAttr('w:w')
           ? twipToPx(tcW.numAttr('w:w')!)
           : undefined;
+
+      const isFirstCol = firstColOn && cIdx === 0;
+      const isLastCol = lastColOn && cIdx === colCount - 1;
+      const parts = tblStyleDef?.tblStyleParts;
+      const bandPart =
+        !isFirstRow && !isLastRow && !noHBand && dataRowIdx >= 0
+          ? dataRowIdx % 2 === 0
+            ? parts?.band1Horz
+            : parts?.band2Horz
+          : undefined;
+      const condPart = isFirstRow
+        ? parts?.firstRow
+        : isLastRow
+          ? parts?.lastRow
+          : isFirstCol
+            ? parts?.firstCol
+            : isLastCol
+              ? parts?.lastCol
+              : bandPart;
+
       const shd = tcPr.child('shd');
-      const shadingColor = shd.exists
-        ? normalizeHex(shd.attr('w:fill'), ctx.theme, shd.attr('w:themeFill'))
-        : undefined;
+      const shadingColor =
+        (shd.exists
+          ? normalizeHex(shd.attr('w:fill'), ctx.theme, shd.attr('w:themeFill'))
+          : undefined) ??
+        (isFirstRow ? parts?.firstRow?.shadingColor : undefined) ??
+        (isFirstCol ? parts?.firstCol?.shadingColor : undefined) ??
+        bandPart?.shadingColor ??
+        tblStyleDef?.tblCellShading;
+
+      const rPrOverride: DocxRunStyle | undefined =
+        condPart?.rPr || bandPart?.rPr
+          ? { ...(bandPart?.rPr ?? {}), ...(condPart?.rPr ?? {}) }
+          : undefined;
+
       const tcBorders = tcPr.child('tcBorders');
-      const borders = tcBorders.exists
-        ? {
-            top: parseBorder(tcBorders.child('top'), ctx.theme) ?? defaultBorders?.top,
-            right: parseBorder(tcBorders.child('right'), ctx.theme) ?? defaultBorders?.right,
-            bottom: parseBorder(tcBorders.child('bottom'), ctx.theme) ?? defaultBorders?.bottom,
-            left: parseBorder(tcBorders.child('left'), ctx.theme) ?? defaultBorders?.left,
-          }
-        : defaultBorders;
+      const localTcBorders = parseTableBorders(tcBorders, ctx.theme);
+      const borders: DocxTableBorders | undefined = {
+        top:
+          localTcBorders?.top ??
+          condPart?.borders?.top ??
+          (rIdx === 0 ? defaultBorders?.top : defaultBorders?.insideH),
+        right:
+          localTcBorders?.right ??
+          condPart?.borders?.right ??
+          (cIdx === colCount - 1 ? defaultBorders?.right : defaultBorders?.insideV),
+        bottom:
+          localTcBorders?.bottom ??
+          condPart?.borders?.bottom ??
+          (rIdx === rowCount - 1 ? defaultBorders?.bottom : defaultBorders?.insideH),
+        left:
+          localTcBorders?.left ??
+          condPart?.borders?.left ??
+          (cIdx === 0 ? defaultBorders?.left : defaultBorders?.insideV),
+      };
 
       const cellPath = `${path}/row/${rIdx}/cell/${cIdx}`;
       const blocks = parseBlocks(tc, cellPath, ctx);
@@ -586,6 +847,7 @@ function parseTable(tblNode: SafeXmlNode, path: string, ctx: ParseContext): Docx
         vMergeContinue,
         widthPx: cellWidthPx,
         shadingColor,
+        rPrOverride,
         borders,
         blocks,
       });
@@ -621,7 +883,7 @@ function parseTable(tblNode: SafeXmlNode, path: string, ctx: ParseContext): Docx
 function parseBlocks(container: SafeXmlNode, pathPrefix: string, ctx: ParseContext): DocxBlock[] {
   const blocks: DocxBlock[] = [];
   let idx = 0;
-  for (const child of expandMceChildren(container)) {
+  for (const child of expandDocxChildren(container)) {
     const path = `${pathPrefix}/${idx}`;
     if (child.localName === 'p') {
       blocks.push(parseParagraph(child, path, ctx));

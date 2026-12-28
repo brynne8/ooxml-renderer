@@ -36,6 +36,7 @@ export interface DocxSectionProps {
   footerRelId?: string;
   type?: SectionBreakKind;
   pageNumberStart?: number;
+  cols?: { num: number; spacePx: number };
   docGrid?: DocGridProps;
 }
 
@@ -74,6 +75,21 @@ export interface DocxParagraphStyle {
   ilvl?: number;
 }
 
+export interface DocxTableBorders {
+  top?: DocxBorder;
+  right?: DocxBorder;
+  bottom?: DocxBorder;
+  left?: DocxBorder;
+  insideH?: DocxBorder;
+  insideV?: DocxBorder;
+}
+
+export interface DocxTableStylePart {
+  rPr?: DocxRunStyle;
+  shadingColor?: string;
+  borders?: DocxTableBorders;
+}
+
 export interface DocxStyleDef {
   id: string;
   type: 'paragraph' | 'character' | 'table' | 'numbering';
@@ -81,10 +97,14 @@ export interface DocxStyleDef {
   basedOn?: string;
   pPr?: DocxParagraphStyle;
   rPr?: DocxRunStyle;
+  tblBorders?: DocxTableBorders;
+  tblCellShading?: string;
+  tblStyleParts?: Record<string, DocxTableStylePart>;
 }
 
 export type DocxInline =
   | { kind: 'text'; text: string; style: DocxRunStyle }
+  | { kind: 'field'; fieldName: 'PAGE' | 'NUMPAGES'; fallbackText: string; style: DocxRunStyle }
   | { kind: 'break'; breakType: 'line' | 'page' }
   | { kind: 'tab' }
   | { kind: 'footnoteRef'; id: string }
@@ -99,6 +119,12 @@ export type DocxInline =
       heightPx: number;
       alt?: string;
       floating?: boolean;
+      posXPx?: number;
+      posYPx?: number;
+      relativeH?: string;
+      relativeV?: string;
+      wrapMode?: 'none' | 'square' | 'tight' | 'topAndBottom';
+      behindDoc?: boolean;
     }
   | {
       kind: 'shape';
@@ -111,6 +137,9 @@ export type DocxInline =
       stroke: DrawingStroke | null;
       shadow?: OuterShadowEffect | null;
       text?: string;
+      floating?: boolean;
+      posXPx?: number;
+      posYPx?: number;
     }
   | { kind: 'math'; parsed: OmmlParseResult };
 
@@ -137,12 +166,8 @@ export interface DocxTableCell {
   vMergeContinue?: boolean;
   widthPx?: number;
   shadingColor?: string;
-  borders?: {
-    top?: DocxBorder;
-    right?: DocxBorder;
-    bottom?: DocxBorder;
-    left?: DocxBorder;
-  };
+  rPrOverride?: DocxRunStyle;
+  borders?: DocxTableBorders;
   blocks: DocxBlock[];
 }
 
