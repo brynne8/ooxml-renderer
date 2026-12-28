@@ -2,9 +2,16 @@
  * Normalized WordprocessingML document model built on shared OOXML core types.
  */
 
-import type { DrawingFill, DrawingStroke, DrawingTheme } from '@ooxml-renderer/drawingml';
+import type {
+  DrawingFill,
+  DrawingStroke,
+  DrawingTheme,
+  OuterShadowEffect,
+  PresetAdjustments,
+} from '@ooxml-renderer/drawingml';
 import type { OmmlParseResult } from '@ooxml-renderer/omml';
 import type { SafeZipPackage } from '@ooxml-renderer/core';
+import type { DocxNumbering, ResolvedListMarker } from './numbering';
 
 export interface DocxLength {
   widthPx: number;
@@ -52,6 +59,8 @@ export interface DocxParagraphStyle {
   pageBreakBefore?: boolean;
   keepWithNext?: boolean;
   outlineLevel?: number;
+  numId?: string;
+  ilvl?: number;
 }
 
 export interface DocxStyleDef {
@@ -67,6 +76,8 @@ export type DocxInline =
   | { kind: 'text'; text: string; style: DocxRunStyle }
   | { kind: 'break'; breakType: 'line' | 'page' }
   | { kind: 'tab' }
+  | { kind: 'footnoteRef'; id: string }
+  | { kind: 'deleted'; text: string; style: DocxRunStyle }
   | { kind: 'hyperlink'; href: string; children: DocxInline[] }
   | {
       kind: 'image';
@@ -83,8 +94,11 @@ export type DocxInline =
       preset: string;
       widthPx: number;
       heightPx: number;
+      adjustments?: PresetAdjustments;
+      customPaths?: string[];
       fill: DrawingFill | null;
       stroke: DrawingStroke | null;
+      shadow?: OuterShadowEffect | null;
       text?: string;
     }
   | { kind: 'math'; parsed: OmmlParseResult };
@@ -95,6 +109,7 @@ export interface DocxParagraph {
   styleId?: string;
   pPr: DocxParagraphStyle;
   rPr: DocxRunStyle;
+  listMarker?: ResolvedListMarker;
   inlines: DocxInline[];
 }
 
@@ -138,7 +153,13 @@ export interface DocxPageBreak {
   path: string;
 }
 
-export type DocxBlock = DocxParagraph | DocxTable | DocxPageBreak;
+export interface DocxSectionBreak {
+  kind: 'sectionBreak';
+  path: string;
+  section: DocxSectionProps;
+}
+
+export type DocxBlock = DocxParagraph | DocxTable | DocxPageBreak | DocxSectionBreak;
 
 export interface DocxHeaderFooter {
   relId: string;
@@ -146,10 +167,16 @@ export interface DocxHeaderFooter {
   blocks: DocxBlock[];
 }
 
+export interface DocxFootnote {
+  id: string;
+  blocks: DocxBlock[];
+}
+
 export interface DocxDocument {
   pkg: SafeZipPackage;
   documentPath: string;
   theme: DrawingTheme;
+  numbering: DocxNumbering;
   styles: Map<string, DocxStyleDef>;
   defaultPPr: DocxParagraphStyle;
   defaultRPr: DocxRunStyle;
@@ -157,4 +184,5 @@ export interface DocxDocument {
   blocks: DocxBlock[];
   headers: Map<string, DocxHeaderFooter>;
   footers: Map<string, DocxHeaderFooter>;
+  footnotes: Map<string, DocxFootnote>;
 }

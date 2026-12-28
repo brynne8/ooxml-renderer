@@ -49,6 +49,9 @@ export type PptxParagraphItem = PptxTextRun | PptxTextMath | PptxTextBreak;
 export interface PptxTextParagraph {
   alignment?: 'left' | 'center' | 'right' | 'justify';
   bulletChar?: string;
+  /** Optional auto-numbering format (a:buAutoNum@type). */
+  autoNumType?: string;
+  autoNumStartAt?: number;
   spaceBeforePt?: number;
   spaceAfterPt?: number;
   lineHeight?: number;
@@ -57,6 +60,7 @@ export interface PptxTextParagraph {
 
 export interface PptxTextBody {
   props: TextBodyProps;
+  fontScale?: number; // 0..1 from a:normAutofit@fontScale
   paragraphs: PptxTextParagraph[];
 }
 

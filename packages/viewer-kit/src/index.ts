@@ -4,3 +4,4 @@ export * from './overlay';
 export * from './search';
 export * from './fonts';
 export * from './windowed';
+export * from './viewer';

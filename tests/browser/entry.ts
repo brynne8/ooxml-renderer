@@ -11,14 +11,18 @@ declare global {
         tableCount: number;
         mathCount: number;
         imgCount: number;
+        markerCount: number;
+        footnoteCount: number;
         hasSourceMap: boolean;
       }>;
       renderSamplePptx(): Promise<{
         format: string;
         surfaceCount: number;
         svgPathCount: number;
+        markerCount: number;
         mathCount: number;
         searchHits: number;
+        hasRomanAutoNum: boolean;
         overlayConnected: boolean;
         hiddenAbsent: boolean;
       }>;
@@ -40,6 +44,8 @@ window.ooxmlHarness = {
       tableCount: container.querySelectorAll('table').length,
       mathCount: container.querySelectorAll('math').length,
       imgCount: container.querySelectorAll('img').length,
+      markerCount: container.querySelectorAll('.ooxml-docx-list-marker').length,
+      footnoteCount: container.querySelectorAll('.ooxml-docx-footnotes').length,
       hasSourceMap,
     };
     return summary;
@@ -62,8 +68,10 @@ window.ooxmlHarness = {
       format: result.format,
       surfaceCount: result.surfaces.length,
       svgPathCount: container.querySelectorAll('svg path').length,
+      markerCount: container.querySelectorAll('svg marker').length,
       mathCount: container.querySelectorAll('math').length,
       searchHits: hits.length,
+      hasRomanAutoNum: Boolean(container.textContent?.includes('I.') && container.textContent?.includes('II.')),
       overlayConnected,
       hiddenAbsent: !container.textContent?.includes('SECRET_HIDDEN_SHAPE'),
     };

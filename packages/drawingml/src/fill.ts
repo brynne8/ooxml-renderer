@@ -16,10 +16,18 @@ export type DrawingFill =
   | { kind: 'gradient'; stops: GradientStop[]; angleDeg: number; radial: boolean }
   | { kind: 'picture'; relId: string; srcRect?: { l: number; t: number; r: number; b: number } };
 
+export interface LineEndMarker {
+  type: 'triangle' | 'stealth' | 'diamond' | 'oval' | 'arrow';
+  width: 'sm' | 'med' | 'lg';
+  length: 'sm' | 'med' | 'lg';
+}
+
 export interface DrawingStroke {
   widthPx: number;
   color: string;
   dashStyle?: string;
+  headEnd?: LineEndMarker;
+  tailEnd?: LineEndMarker;
 }
 
 export function parseDrawingFill(
@@ -99,6 +107,23 @@ export function fillToCssBackground(fill: DrawingFill | null): string | null {
   return null;
 }
 
+function parseLineEnd(node: SafeXmlNode): LineEndMarker | undefined {
+  if (!node.exists) return undefined;
+  const type = node.attr('type');
+  if (!type || type === 'none') return undefined;
+  const mapped: LineEndMarker['type'] =
+    type === 'stealth' || type === 'diamond' || type === 'oval' || type === 'arrow'
+      ? type
+      : 'triangle';
+  const w = node.attr('w');
+  const len = node.attr('len');
+  return {
+    type: mapped,
+    width: w === 'sm' || w === 'lg' ? w : 'med',
+    length: len === 'sm' || len === 'lg' ? len : 'med',
+  };
+}
+
 export function parseDrawingStroke(
   ln: SafeXmlNode,
   theme?: ColorThemeContext,
@@ -113,5 +138,7 @@ export function parseDrawingStroke(
     widthPx: Math.max(0.5, emuToPx(widthEmu)),
     color: fill.color,
     dashStyle: dash && dash !== 'solid' ? dash : undefined,
+    headEnd: parseLineEnd(ln.child('headEnd')),
+    tailEnd: parseLineEnd(ln.child('tailEnd')),
   };
 }

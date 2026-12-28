@@ -8,6 +8,7 @@ import {
   emuToPx,
   expandMceChildren,
   findRelationshipByType,
+  formatCounter,
   hundredthPtToPt,
   pctToDecimal,
   resolveRelationshipTarget,
@@ -27,8 +28,11 @@ import {
   parsePresetAdjustments,
   parseTextBodyProps,
   parseTransform2D,
+  resolveDrawingColor,
   resolveDrawingColorCss,
   resolveThemeFontToken,
+  type DrawingFill,
+  type DrawingStroke,
   type DrawingTheme,
 } from '@ooxml-renderer/drawingml';
 import { parseOmml } from '@ooxml-renderer/omml';
@@ -136,18 +140,44 @@ function parseTextBody(
   txBody: SafeXmlNode,
   theme: DrawingTheme,
   rels: RelationshipMap,
+  defaultFontColor?: string,
 ): PptxTextBody | undefined {
   if (!txBody.exists) return undefined;
-  const props = parseTextBodyProps(txBody.child('bodyPr'));
+  const bodyPr = txBody.child('bodyPr');
+  const props = parseTextBodyProps(bodyPr);
+  const normAutofit = bodyPr.child('normAutofit');
+  const fontScaleRaw = normAutofit.exists ? normAutofit.numAttr('fontScale') : undefined;
+  const fontScale = fontScaleRaw !== undefined && fontScaleRaw > 0 ? pctToDecimal(fontScaleRaw) : undefined;
   const paragraphs: PptxTextParagraph[] = [];
 
+  let autoNumSeq = 0;
   for (const p of txBody.children('p')) {
     const pPr = p.child('pPr');
     const algn = pPr.attr('algn');
     const alignment: PptxTextParagraph['alignment'] =
       algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' ? 'justify' : algn === 'l' ? 'left' : undefined;
-    const buChar = pPr.child('buNone').exists ? undefined : pPr.child('buChar').attr('char');
+    const buNone = pPr.child('buNone').exists;
+    const buAuto = !buNone ? pPr.child('buAutoNum') : null;
+    let buChar = !buNone ? pPr.child('buChar').attr('char') : undefined;
+    const autoNumType = buAuto?.exists ? buAuto.attr('type') : undefined;
+    const autoNumStartAt = buAuto?.exists ? (buAuto.intAttr('startAt') ?? 1) : undefined;
+    if (autoNumType) {
+      if (autoNumSeq === 0) autoNumSeq = autoNumStartAt ?? 1;
+      const numText = formatCounter(autoNumSeq, autoNumType);
+      buChar = autoNumType.includes('ParenBoth')
+        ? `(${numText})`
+        : autoNumType.includes('ParenR')
+          ? `${numText})`
+          : `${numText}.`;
+      autoNumSeq += 1;
+    } else {
+      autoNumSeq = 0;
+    }
+
     const defRPrStyle = parseRunStyle(pPr.child('defRPr'), theme, rels);
+    if (!defRPrStyle.color && defaultFontColor) {
+      defRPrStyle.color = defaultFontColor;
+    }
 
     const lnSpc = pPr.path('lnSpc', 'spcPct').numAttr('val');
     const lineHeight = lnSpc !== undefined ? Math.round(pctToDecimal(lnSpc) * 1000) / 1000 : undefined;
@@ -180,10 +210,17 @@ function parseTextBody(
       }
     }
 
-    paragraphs.push({ alignment, bulletChar: buChar, lineHeight, items });
+    paragraphs.push({
+      alignment,
+      bulletChar: buChar,
+      autoNumType,
+      autoNumStartAt,
+      lineHeight,
+      items,
+    });
   }
 
-  return { props, paragraphs };
+  return { props, fontScale, paragraphs };
 }
 
 function parseBackground(
@@ -255,14 +292,38 @@ function parseShapeNode(node: SafeXmlNode, index: number, ctx: NodeParseContext)
     ? customGeometryToSvgPaths(custGeom, transform.width, transform.height)
     : undefined;
 
+  const pStyle = node.child('style');
+  let styleFill: DrawingFill | null = null;
+  let styleStroke: DrawingStroke | null = null;
+  let styleFontColor: string | undefined;
+  if (pStyle.exists) {
+    const fillRef = pStyle.child('fillRef');
+    if (fillRef.exists && (fillRef.intAttr('idx') ?? 0) > 0) {
+      const c = resolveDrawingColor(fillRef, ctx.theme);
+      if (c) {
+        const hex = resolveDrawingColorCss(fillRef, ctx.theme);
+        if (hex) styleFill = { kind: 'solid', color: hex };
+      }
+    }
+    const lnRef = pStyle.child('lnRef');
+    if (lnRef.exists && (lnRef.intAttr('idx') ?? 0) > 0) {
+      const hex = resolveDrawingColorCss(lnRef, ctx.theme);
+      if (hex) styleStroke = { widthPx: 1.5, color: hex };
+    }
+    const fontRef = pStyle.child('fontRef');
+    if (fontRef.exists) {
+      styleFontColor = resolveDrawingColorCss(fontRef, ctx.theme) ?? undefined;
+    }
+  }
+
   const localFill = parseDrawingFill(spPr, ctx.theme);
-  const fill = localFill ?? layoutMatch?.fill ?? masterMatch?.fill ?? null;
+  const fill = localFill ?? layoutMatch?.fill ?? masterMatch?.fill ?? styleFill ?? null;
 
   const localStroke = parseDrawingStroke(spPr.child('ln'), ctx.theme);
-  const stroke = localStroke ?? layoutMatch?.stroke ?? masterMatch?.stroke ?? null;
+  const stroke = localStroke ?? layoutMatch?.stroke ?? masterMatch?.stroke ?? styleStroke ?? null;
 
   const shadow = parseOuterShadow(spPr.child('effectLst'), ctx.theme);
-  const textBody = parseTextBody(node.child('txBody'), ctx.theme, ctx.rels);
+  const textBody = parseTextBody(node.child('txBody'), ctx.theme, ctx.rels, styleFontColor);
 
   return {
     kind: 'shape',

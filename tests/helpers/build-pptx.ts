@@ -219,6 +219,33 @@ export async function buildSamplePptx(options: SamplePptxOptions = {}): Promise<
           <a:ln w="25400"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln>
         </p:spPr>
       </p:sp>
+      <p:cxnSp>
+        <p:nvSpPr><p:cNvPr id="16" name="ArrowConnector"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="8400000" y="2550000"/><a:ext cx="1800000" cy="0"/></a:xfrm>
+          <a:prstGeom prst="straightConnector1"/>
+          <a:ln w="25400">
+            <a:solidFill><a:schemeClr val="accent2"/></a:solidFill>
+            <a:prstDash val="dash"/>
+            <a:headEnd type="oval" w="sm" len="sm"/>
+            <a:tailEnd type="triangle" w="med" len="med"/>
+          </a:ln>
+        </p:spPr>
+      </p:cxnSp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="17" name="AutoNumBox"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="8400000" y="3700000"/><a:ext cx="3000000" cy="1400000"/></a:xfrm>
+          <a:prstGeom prst="flowChartPredefinedProcess"/>
+          <a:solidFill><a:srgbClr val="FEF3C7"/></a:solidFill>
+          <a:ln w="12700"><a:solidFill><a:srgbClr val="D97706"/></a:solidFill></a:ln>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr anchor="ctr"><a:normAutofit fontScale="80000"/></a:bodyPr>
+          <a:p><a:pPr><a:buAutoNum type="romanUcPeriod" startAt="1"/></a:pPr><a:r><a:rPr sz="1400"/><a:t>First</a:t></a:r></a:p>
+          <a:p><a:pPr><a:buAutoNum type="romanUcPeriod"/></a:pPr><a:r><a:rPr sz="1400"/><a:t>Second</a:t></a:r></a:p>
+        </p:txBody>
+      </p:sp>
       <p:sp>
         <p:nvSpPr><p:cNvPr id="12" name="MathCard"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
         <p:spPr>

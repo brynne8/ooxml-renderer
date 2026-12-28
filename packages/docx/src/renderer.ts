@@ -3,7 +3,7 @@
  */
 
 import { MediaUrlCache, type ExternalMediaPolicy } from '@ooxml-renderer/core';
-import { fillToCssBackground, presetGeometryToSvgPath } from '@ooxml-renderer/drawingml';
+import { renderDrawingShapeSvg } from '@ooxml-renderer/drawingml';
 import { renderOmmlToMathElement } from '@ooxml-renderer/omml';
 import {
   DomOverlayLayer,
@@ -22,6 +22,7 @@ import type {
   DocxInline,
   DocxParagraph,
   DocxRunStyle,
+  DocxSectionProps,
   DocxTable,
 } from './model';
 import { parseDocx, type DocxParseOptions } from './parser';
@@ -31,6 +32,8 @@ export interface DocxRenderOptions {
   fontFaces?: readonly FontFaceConfig[];
   renderHeaders?: boolean;
   renderFooters?: boolean;
+  renderFootnotes?: boolean;
+  renderChanges?: boolean;
   signal?: AbortSignal;
 }
 
@@ -104,6 +107,24 @@ function renderInlineSync(
       applyRunStyle(span, item.style);
       return span;
     }
+    case 'deleted': {
+      if (!options.renderChanges) return document.createTextNode('');
+      const del = document.createElement('del');
+      del.textContent = item.text;
+      applyRunStyle(del, item.style);
+      del.style.color = '#dc2626';
+      del.style.textDecoration = 'line-through';
+      return del;
+    }
+    case 'footnoteRef': {
+      const sup = document.createElement('sup');
+      sup.className = 'ooxml-docx-footnote-ref';
+      sup.dataset.footnoteId = item.id;
+      sup.textContent = item.id;
+      sup.style.fontSize = '0.72em';
+      sup.style.color = '#2563eb';
+      return sup;
+    }
     case 'tab': {
       const span = document.createElement('span');
       span.textContent = '\t';
@@ -154,19 +175,17 @@ function renderInlineSync(
       wrapper.style.position = 'relative';
       wrapper.style.width = `${item.widthPx}px`;
       wrapper.style.height = `${item.heightPx}px`;
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('viewBox', `0 0 ${item.widthPx} ${item.heightPx}`);
-      svg.setAttribute('width', String(item.widthPx));
-      svg.setAttribute('height', String(item.heightPx));
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', presetGeometryToSvgPath(item.preset, item.widthPx, item.heightPx));
-      const fillCss = item.fill?.kind === 'solid' ? item.fill.color : item.fill?.kind === 'none' ? 'none' : fillToCssBackground(item.fill) ?? 'none';
-      path.setAttribute('fill', fillCss.startsWith('linear-') || fillCss.startsWith('radial-') ? 'none' : fillCss);
-      if (item.stroke) {
-        path.setAttribute('stroke', item.stroke.color);
-        path.setAttribute('stroke-width', String(item.stroke.widthPx));
-      }
-      svg.appendChild(path);
+      const svg = renderDrawingShapeSvg({
+        id: `docx-sp-${item.preset}-${Math.round(item.widthPx)}x${Math.round(item.heightPx)}`,
+        preset: item.preset,
+        widthPx: item.widthPx,
+        heightPx: item.heightPx,
+        adjustments: item.adjustments,
+        customPaths: item.customPaths,
+        fill: item.fill,
+        stroke: item.stroke,
+        shadow: item.shadow,
+      });
       wrapper.appendChild(svg);
       if (item.text) {
         const label = document.createElement('span');
@@ -205,10 +224,34 @@ function renderParagraph(
   if (p.pPr.borderBottom) el.style.borderBottom = p.pPr.borderBottom;
   applyRunStyle(el, p.rPr);
 
+  if (p.listMarker) {
+    const marker = document.createElement('span');
+    marker.className = 'ooxml-docx-list-marker';
+    marker.dataset.marker = p.listMarker.text;
+    marker.textContent =
+      p.listMarker.suffix === 'nothing'
+        ? p.listMarker.text
+        : p.listMarker.suffix === 'space'
+          ? `${p.listMarker.text} `
+          : `${p.listMarker.text}\u00a0\u00a0`;
+    if (p.listMarker.fontFamily) marker.style.fontFamily = p.listMarker.fontFamily;
+    marker.style.display = 'inline-block';
+    if (p.listMarker.hangingPx !== undefined) {
+      marker.style.minWidth = `${p.listMarker.hangingPx}px`;
+      if (p.pPr.firstLineIndentPx === undefined) {
+        el.style.textIndent = `-${p.listMarker.hangingPx}px`;
+      }
+    }
+    if (p.listMarker.indentLeftPx !== undefined && p.pPr.indentLeftPx === undefined) {
+      el.style.marginLeft = `${p.listMarker.indentLeftPx}px`;
+    }
+    el.appendChild(marker);
+  }
+
   for (const inline of p.inlines) {
     el.appendChild(renderInlineSync(inline, mediaCache, asyncTasks, options));
   }
-  if (p.inlines.length === 0) {
+  if (p.inlines.length === 0 && !p.listMarker) {
     el.innerHTML = '&nbsp;';
   }
   return el;
@@ -269,25 +312,58 @@ function renderTable(
   return el;
 }
 
-function splitBlocksIntoPages(blocks: readonly DocxBlock[]): DocxBlock[][] {
-  const pages: DocxBlock[][] = [[]];
+interface PageSlice {
+  blocks: DocxBlock[];
+  section: DocxSectionProps;
+}
+
+function collectFootnoteIds(blocks: readonly DocxBlock[]): string[] {
+  const ids: string[] = [];
+  const visitInlines = (inlines: readonly DocxInline[]): void => {
+    for (const item of inlines) {
+      if (item.kind === 'footnoteRef') ids.push(item.id);
+      else if (item.kind === 'hyperlink') visitInlines(item.children);
+    }
+  };
+  const visitBlocks = (list: readonly DocxBlock[]): void => {
+    for (const blk of list) {
+      if (blk.kind === 'paragraph') visitInlines(blk.inlines);
+      else if (blk.kind === 'table') {
+        for (const r of blk.rows) {
+          for (const c of r.cells) if (!c.vMergeContinue) visitBlocks(c.blocks);
+        }
+      }
+    }
+  };
+  visitBlocks(blocks);
+  return Array.from(new Set(ids));
+}
+
+function splitBlocksIntoPages(blocks: readonly DocxBlock[], defaultSection: DocxSectionProps): PageSlice[] {
+  const pages: PageSlice[] = [{ blocks: [], section: defaultSection }];
   for (const blk of blocks) {
-    if (blk.kind === 'pageBreak') {
-      pages.push([]);
+    if (blk.kind === 'sectionBreak') {
+      pages[pages.length - 1].section = blk.section;
+      pages.push({ blocks: [], section: defaultSection });
       continue;
     }
-    if (blk.kind === 'paragraph' && blk.pPr.pageBreakBefore && pages[pages.length - 1].length > 0) {
-      pages.push([]);
+    if (blk.kind === 'pageBreak') {
+      pages.push({ blocks: [], section: defaultSection });
+      continue;
     }
-    pages[pages.length - 1].push(blk);
+    const cur = pages[pages.length - 1];
+    if (blk.kind === 'paragraph' && blk.pPr.pageBreakBefore && cur.blocks.length > 0) {
+      pages.push({ blocks: [], section: defaultSection });
+    }
+    pages[pages.length - 1].blocks.push(blk);
     if (
       blk.kind === 'paragraph' &&
       blk.inlines.some((item) => item.kind === 'break' && item.breakType === 'page')
     ) {
-      pages.push([]);
+      pages.push({ blocks: [], section: defaultSection });
     }
   }
-  return pages.filter((p, idx) => idx === 0 || p.length > 0);
+  return pages.filter((p, idx) => idx === 0 || p.blocks.length > 0);
 }
 
 export async function renderDocxDocument(
@@ -309,30 +385,31 @@ export async function renderDocxDocument(
   wrapper.style.gap = '16px';
   wrapper.style.alignItems = 'center';
 
-  const blockPages = splitBlocksIntoPages(doc.blocks);
+  const pageSlices = splitBlocksIntoPages(doc.blocks, doc.section);
   const surfaces: SurfaceHandle[] = [];
 
-  blockPages.forEach((pageBlocks, index) => {
+  pageSlices.forEach((slice, index) => {
+    const sec = slice.section;
     const pageEl = document.createElement('section');
     pageEl.className = 'ooxml-docx-page';
     pageEl.dataset.pageIndex = String(index);
     pageEl.style.position = 'relative';
     pageEl.style.boxSizing = 'border-box';
-    pageEl.style.width = `${doc.section.pageSize.widthPx}px`;
-    pageEl.style.minHeight = `${doc.section.pageSize.heightPx}px`;
-    pageEl.style.padding = `${doc.section.margins.topPx}px ${doc.section.margins.rightPx}px ${doc.section.margins.bottomPx}px ${doc.section.margins.leftPx}px`;
+    pageEl.style.width = `${sec.pageSize.widthPx}px`;
+    pageEl.style.minHeight = `${sec.pageSize.heightPx}px`;
+    pageEl.style.padding = `${sec.margins.topPx}px ${sec.margins.rightPx}px ${sec.margins.bottomPx}px ${sec.margins.leftPx}px`;
     pageEl.style.background = '#ffffff';
     pageEl.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.16)';
 
-    if (options.renderHeaders !== false && doc.section.headerRelId) {
-      const header = doc.headers.get(doc.section.headerRelId);
+    if (options.renderHeaders !== false && sec.headerRelId) {
+      const header = doc.headers.get(sec.headerRelId);
       if (header) {
         const hdrEl = document.createElement('header');
         hdrEl.className = 'ooxml-docx-header';
         hdrEl.style.position = 'absolute';
-        hdrEl.style.top = `${doc.section.margins.headerPx}px`;
-        hdrEl.style.left = `${doc.section.margins.leftPx}px`;
-        hdrEl.style.right = `${doc.section.margins.rightPx}px`;
+        hdrEl.style.top = `${sec.margins.headerPx}px`;
+        hdrEl.style.left = `${sec.margins.leftPx}px`;
+        hdrEl.style.right = `${sec.margins.rightPx}px`;
         for (const blk of header.blocks) {
           if (blk.kind === 'paragraph') hdrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options));
         }
@@ -341,7 +418,7 @@ export async function renderDocxDocument(
     }
 
     const paths: string[] = [];
-    for (const blk of pageBlocks) {
+    for (const blk of slice.blocks) {
       paths.push(blk.path);
       if (blk.kind === 'paragraph') {
         pageEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options));
@@ -350,15 +427,40 @@ export async function renderDocxDocument(
       }
     }
 
-    if (options.renderFooters !== false && doc.section.footerRelId) {
-      const footer = doc.footers.get(doc.section.footerRelId);
+    if (options.renderFootnotes !== false && doc.footnotes.size > 0) {
+      const fnIds = collectFootnoteIds(slice.blocks);
+      if (fnIds.length > 0) {
+        const fnArea = document.createElement('aside');
+        fnArea.className = 'ooxml-docx-footnotes';
+        fnArea.style.marginTop = '24px';
+        fnArea.style.paddingTop = '8px';
+        fnArea.style.borderTop = '1px solid #94a3b8';
+        fnArea.style.fontSize = '0.85em';
+        for (const id of fnIds) {
+          const fn = doc.footnotes.get(id);
+          if (!fn) continue;
+          const itemEl = document.createElement('div');
+          itemEl.dataset.footnoteId = id;
+          for (const blk of fn.blocks) {
+            if (blk.kind === 'paragraph') {
+              itemEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options));
+            }
+          }
+          fnArea.appendChild(itemEl);
+        }
+        pageEl.appendChild(fnArea);
+      }
+    }
+
+    if (options.renderFooters !== false && sec.footerRelId) {
+      const footer = doc.footers.get(sec.footerRelId);
       if (footer) {
         const ftrEl = document.createElement('footer');
         ftrEl.className = 'ooxml-docx-footer';
         ftrEl.style.position = 'absolute';
-        ftrEl.style.bottom = `${doc.section.margins.footerPx}px`;
-        ftrEl.style.left = `${doc.section.margins.leftPx}px`;
-        ftrEl.style.right = `${doc.section.margins.rightPx}px`;
+        ftrEl.style.bottom = `${sec.margins.footerPx}px`;
+        ftrEl.style.left = `${sec.margins.leftPx}px`;
+        ftrEl.style.right = `${sec.margins.rightPx}px`;
         for (const blk of footer.blocks) {
           if (blk.kind === 'paragraph') ftrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options));
         }
@@ -370,8 +472,8 @@ export async function renderDocxDocument(
     surfaces.push({
       index,
       element: pageEl,
-      widthPx: doc.section.pageSize.widthPx,
-      heightPx: doc.section.pageSize.heightPx,
+      widthPx: sec.pageSize.widthPx,
+      heightPx: sec.pageSize.heightPx,
       paths,
     });
   });

@@ -2,12 +2,15 @@
  * PresentationML canvas/layer-stack renderer implementing @ooxml-renderer/viewer-kit.
  */
 
-import { MediaUrlCache, type ExternalMediaPolicy } from '@ooxml-renderer/core';
+import {
+  MediaUrlCache,
+  resolveRelationshipTarget,
+  type ExternalMediaPolicy,
+} from '@ooxml-renderer/core';
 import {
   fillToCssBackground,
   formatCssTransform,
-  outerShadowToCssDropShadow,
-  presetGeometryToSvgPath,
+  renderDrawingShapeSvg,
 } from '@ooxml-renderer/drawingml';
 import { renderOmmlToMathElement } from '@ooxml-renderer/omml';
 import {
@@ -49,8 +52,6 @@ export interface PptxRenderResult extends RenderResultBase {
   format: 'pptx';
   presentation: PptxPresentation;
 }
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function collectTextBodyText(tb: PptxTextBody | undefined): string {
   if (!tb) return '';
@@ -154,7 +155,10 @@ function renderTextBody(tb: PptxTextBody, container: HTMLElement): void {
         }
         el.textContent = item.text;
         if (item.style.fontFamily) el.style.fontFamily = item.style.fontFamily;
-        if (item.style.fontSizePt) el.style.fontSize = `${item.style.fontSizePt}pt`;
+        if (item.style.fontSizePt) {
+          const scaled = tb.fontScale ? item.style.fontSizePt * tb.fontScale : item.style.fontSizePt;
+          el.style.fontSize = `${Math.round(scaled * 100) / 100}pt`;
+        }
         if (item.style.bold) el.style.fontWeight = 'bold';
         if (item.style.italic) el.style.fontStyle = 'italic';
         if (item.style.underline) el.style.textDecoration = 'underline';
@@ -186,70 +190,17 @@ function createShapeElement(node: PptxShapeNode): HTMLElement {
   wrap.className = 'ooxml-pptx-shape';
   positionBox(wrap, node);
 
-  const w = Math.max(1, node.transform.width);
-  const h = Math.max(1, node.transform.height);
-
-  if (node.shadow) {
-    wrap.style.filter = outerShadowToCssDropShadow(node.shadow);
-  }
-
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  svg.setAttribute('width', String(w));
-  svg.setAttribute('height', String(h));
-  svg.style.position = 'absolute';
-  svg.style.inset = '0';
-  svg.style.overflow = 'visible';
-
-  const defs = document.createElementNS(SVG_NS, 'defs');
-  let fillAttr = 'none';
-  if (node.fill?.kind === 'solid') {
-    fillAttr = node.fill.color;
-  } else if (node.fill?.kind === 'gradient' && node.fill.stops.length > 0) {
-    const gradId = `grad-${node.id}-${node.path.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-    const gradEl = document.createElementNS(SVG_NS, node.fill.radial ? 'radialGradient' : 'linearGradient');
-    gradEl.setAttribute('id', gradId);
-    if (!node.fill.radial) {
-      const rad = (node.fill.angleDeg * Math.PI) / 180;
-      const x2 = 50 + Math.cos(rad) * 50;
-      const y2 = 50 + Math.sin(rad) * 50;
-      const x1 = 50 - Math.cos(rad) * 50;
-      const y1 = 50 - Math.sin(rad) * 50;
-      gradEl.setAttribute('x1', `${x1}%`);
-      gradEl.setAttribute('y1', `${y1}%`);
-      gradEl.setAttribute('x2', `${x2}%`);
-      gradEl.setAttribute('y2', `${y2}%`);
-    }
-    for (const stop of node.fill.stops) {
-      const s = document.createElementNS(SVG_NS, 'stop');
-      s.setAttribute('offset', `${Math.round(stop.position * 1000) / 10}%`);
-      s.setAttribute('stop-color', stop.color);
-      gradEl.appendChild(s);
-    }
-    defs.appendChild(gradEl);
-    svg.appendChild(defs);
-    fillAttr = `url(#${gradId})`;
-  }
-
-  const paths = node.customPaths?.length
-    ? node.customPaths
-    : [presetGeometryToSvgPath(node.preset, w, h, node.adjustments)];
-
-  for (const d of paths) {
-    const pathEl = document.createElementNS(SVG_NS, 'path');
-    pathEl.setAttribute('d', d);
-    pathEl.setAttribute('fill', fillAttr);
-    if (node.preset === 'donut') {
-      pathEl.setAttribute('fill-rule', 'evenodd');
-    }
-    if (node.stroke) {
-      pathEl.setAttribute('stroke', node.stroke.color);
-      pathEl.setAttribute('stroke-width', String(node.stroke.widthPx));
-      if (node.stroke.dashStyle === 'dash') pathEl.setAttribute('stroke-dasharray', '6 4');
-      else if (node.stroke.dashStyle === 'dot') pathEl.setAttribute('stroke-dasharray', '2 3');
-    }
-    svg.appendChild(pathEl);
-  }
+  const svg = renderDrawingShapeSvg({
+    id: `${node.id}-${node.path}`,
+    preset: node.preset,
+    widthPx: node.transform.width,
+    heightPx: node.transform.height,
+    adjustments: node.adjustments,
+    customPaths: node.customPaths,
+    fill: node.fill,
+    stroke: node.stroke,
+    shadow: node.shadow,
+  });
   wrap.appendChild(svg);
 
   if (node.textBody) {
@@ -455,13 +406,39 @@ function renderNodeInto(
 function applyBackground(
   slideEl: HTMLElement,
   bg: PptxBackground | null,
+  mediaCache: MediaUrlCache,
+  asyncTasks: Promise<void>[],
+  options: PptxRenderOptions,
 ): void {
-  const css = fillToCssBackground(bg?.fill ?? null);
-  if (css && css !== 'none') {
-    slideEl.style.background = css;
-  } else {
-    slideEl.style.background = '#ffffff';
+  if (bg?.fill?.kind === 'picture') {
+    const rel = bg.rels.get(bg.fill.relId);
+    if (rel?.targetMode === 'External') {
+      const safe = mediaCache.resolveExternal(rel.target, {
+        externalMedia: options.externalMedia,
+      });
+      if (safe) {
+        slideEl.style.background = `url("${safe}") center / cover no-repeat`;
+        return;
+      }
+    } else if (rel) {
+      const pkgPath = resolveRelationshipTarget(bg.basePartPath, rel.target);
+      asyncTasks.push(
+        mediaCache
+          .resolvePackageMedia(pkgPath, {
+            signal: options.signal,
+            externalMedia: options.externalMedia,
+          })
+          .then((url) => {
+            if (url && !options.signal?.aborted) {
+              slideEl.style.background = `url("${url}") center / cover no-repeat`;
+            }
+          }),
+      );
+      return;
+    }
   }
+  const css = fillToCssBackground(bg?.fill ?? null);
+  slideEl.style.background = css && css !== 'none' ? css : '#ffffff';
 }
 
 async function renderSlideElement(
@@ -485,7 +462,7 @@ async function renderSlideElement(
   slideEl.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.16)';
 
   const effectiveBg = slide.background ?? layout?.background ?? master?.background ?? null;
-  applyBackground(slideEl, effectiveBg);
+  applyBackground(slideEl, effectiveBg, mediaCache, asyncTasks, options);
 
   const paths: string[] = [];
   // Draw order: master -> layout -> slide (gated by showMasterSp flags).

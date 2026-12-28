@@ -19,18 +19,23 @@ import {
 } from '@ooxml-renderer/core';
 import {
   createDefaultTheme,
+  customGeometryToSvgPaths,
   parseDrawingFill,
   parseDrawingStroke,
   parseDrawingTheme,
+  parseOuterShadow,
+  parsePresetAdjustments,
   resolveSchemeColorHex,
   resolveThemeFontToken,
   type DrawingTheme,
 } from '@ooxml-renderer/drawingml';
 import { parseOmml } from '@ooxml-renderer/omml';
+import { NumberingCounterState, parseNumberingXml } from './numbering';
 import type {
   DocxBlock,
   DocxBorder,
   DocxDocument,
+  DocxFootnote,
   DocxHeaderFooter,
   DocxInline,
   DocxParagraph,
@@ -202,6 +207,16 @@ function parseParagraphProps(node: SafeXmlNode, theme: DrawingTheme): DocxParagr
   const outlineLvl = node.child('outlineLvl').intAttr('w:val');
   if (outlineLvl !== undefined) style.outlineLevel = outlineLvl;
 
+  const numPr = node.child('numPr');
+  if (numPr.exists) {
+    const numId = numPr.child('numId').attr('w:val');
+    const ilvl = numPr.child('ilvl').intAttr('w:val') ?? 0;
+    if (numId && numId !== '0') {
+      style.numId = numId;
+      style.ilvl = ilvl;
+    }
+  }
+
   return style;
 }
 
@@ -296,6 +311,7 @@ interface ParseContext {
   styles: Map<string, DocxStyleDef>;
   defaultPPr: DocxParagraphStyle;
   defaultRPr: DocxRunStyle;
+  counters: NumberingCounterState;
 }
 
 function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxInline | null {
@@ -336,17 +352,27 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
   const wsp = graphicData.child('wsp');
   if (wsp.exists) {
     const spPr = wsp.child('spPr');
-    const preset = spPr.child('prstGeom').attr('prst') ?? 'rect';
+    const prstGeom = spPr.child('prstGeom');
+    const custGeom = spPr.child('custGeom');
+    const preset = prstGeom.exists ? (prstGeom.attr('prst') ?? 'rect') : 'rect';
+    const adjustments = prstGeom.exists ? parsePresetAdjustments(prstGeom) : undefined;
+    const customPaths = custGeom.exists
+      ? customGeometryToSvgPaths(custGeom, widthPx, heightPx)
+      : undefined;
     const fill = parseDrawingFill(spPr, ctx.theme);
     const stroke = parseDrawingStroke(spPr.child('ln'), ctx.theme);
+    const shadow = parseOuterShadow(spPr.child('effectLst'), ctx.theme);
     const text = wsp.findAll('t').map((t) => t.textContent).join('');
     return {
       kind: 'shape',
       preset,
       widthPx,
       heightPx,
+      adjustments,
+      customPaths,
       fill,
       stroke,
+      shadow,
       text: text || undefined,
     };
   }
@@ -364,6 +390,16 @@ function parseRunInlines(runNode: SafeXmlNode, inheritedRPr: DocxRunStyle, ctx: 
       case 't': {
         const text = child.textContent;
         if (text.length > 0) inlines.push({ kind: 'text', text, style: mergedStyle });
+        break;
+      }
+      case 'delText': {
+        const text = child.textContent;
+        if (text.length > 0) inlines.push({ kind: 'deleted', text, style: mergedStyle });
+        break;
+      }
+      case 'footnoteReference': {
+        const id = child.attr('w:id');
+        if (id) inlines.push({ kind: 'footnoteRef', id });
         break;
       }
       case 'tab':
@@ -428,6 +464,7 @@ function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): Do
         inlines.push({ kind: 'math', parsed: parseOmml(child) });
         break;
       case 'ins':
+      case 'del':
         for (const r of child.children('r')) {
           inlines.push(...parseRunInlines(r, rPr, ctx));
         }
@@ -437,7 +474,10 @@ function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): Do
     }
   }
 
-  return { kind: 'paragraph', path, styleId, pPr, rPr, inlines };
+  const listMarker =
+    pPr.numId !== undefined ? (ctx.counters.next(pPr.numId, pPr.ilvl ?? 0) ?? undefined) : undefined;
+
+  return { kind: 'paragraph', path, styleId, pPr, rPr, listMarker, inlines };
 }
 
 function parseTable(tblNode: SafeXmlNode, path: string, ctx: ParseContext): DocxTable {
@@ -540,6 +580,14 @@ function parseBlocks(container: SafeXmlNode, pathPrefix: string, ctx: ParseConte
     const path = `${pathPrefix}/${idx}`;
     if (child.localName === 'p') {
       blocks.push(parseParagraph(child, path, ctx));
+      const inlineSectPr = child.path('pPr', 'sectPr');
+      if (inlineSectPr.exists && pathPrefix === 'body') {
+        blocks.push({
+          kind: 'sectionBreak',
+          path: `${path}/sectPr`,
+          section: parseSectionProps(inlineSectPr),
+        });
+      }
       idx += 1;
     } else if (child.localName === 'tbl') {
       blocks.push(parseTable(child, path, ctx));
@@ -585,6 +633,13 @@ export async function parseDocx(
   const stylesXml = await pkg.readXml(stylesPath);
   const { styles, defaultPPr, defaultRPr } = parseStyles(stylesXml, theme);
 
+  const numberingRel = findRelationshipByType(docRels, 'numbering');
+  const numberingPath = numberingRel
+    ? resolveRelationshipTarget(documentPath, numberingRel.target)
+    : 'word/numbering.xml';
+  const numberingXml = await pkg.readXml(numberingPath);
+  const numbering = parseNumberingXml(numberingXml);
+
   const body = docXml.child('body');
   const ctx: ParseContext = {
     basePartPath: documentPath,
@@ -593,6 +648,7 @@ export async function parseDocx(
     styles,
     defaultPPr,
     defaultRPr,
+    counters: new NumberingCounterState(numbering),
   };
 
   const blocks = parseBlocks(body, 'body', ctx);
@@ -606,7 +662,7 @@ export async function parseDocx(
     target: Map<string, DocxHeaderFooter>,
     prefix: string,
   ): Promise<void> => {
-    if (!relId) return;
+    if (!relId || target.has(relId)) return;
     const rel = docRels.get(relId);
     if (!rel || rel.targetMode === 'External') return;
     const partPath = resolveRelationshipTarget(documentPath, rel.target);
@@ -617,13 +673,41 @@ export async function parseDocx(
     target.set(relId, { relId, path: partPath, blocks: partBlocks });
   };
 
-  await loadHeaderFooter(section.headerRelId, headers, 'header');
-  await loadHeaderFooter(section.footerRelId, footers, 'footer');
+  const allSections: DocxSectionProps[] = [section];
+  for (const blk of blocks) {
+    if (blk.kind === 'sectionBreak') allSections.push(blk.section);
+  }
+  for (const s of allSections) {
+    await loadHeaderFooter(s.headerRelId, headers, 'header');
+    await loadHeaderFooter(s.footerRelId, footers, 'footer');
+  }
+
+  const footnotes = new Map<string, DocxFootnote>();
+  const footnotesRel = findRelationshipByType(docRels, 'footnotes');
+  const footnotesPath = footnotesRel
+    ? resolveRelationshipTarget(documentPath, footnotesRel.target)
+    : 'word/footnotes.xml';
+  const footnotesXml = await pkg.readXml(footnotesPath);
+  if (footnotesXml) {
+    const fnRels = await pkg.readRelationships(footnotesPath);
+    for (const fnNode of footnotesXml.children('footnote')) {
+      const id = fnNode.attr('w:id');
+      const fnType = fnNode.attr('w:type');
+      if (!id || fnType === 'separator' || fnType === 'continuationSeparator') continue;
+      const fnBlocks = parseBlocks(fnNode, `footnote/${id}`, {
+        ...ctx,
+        basePartPath: footnotesPath,
+        rels: fnRels,
+      });
+      footnotes.set(id, { id, blocks: fnBlocks });
+    }
+  }
 
   return {
     pkg,
     documentPath,
     theme,
+    numbering,
     styles,
     defaultPPr,
     defaultRPr,
@@ -631,5 +715,6 @@ export async function parseDocx(
     blocks,
     headers,
     footers,
+    footnotes,
   };
 }

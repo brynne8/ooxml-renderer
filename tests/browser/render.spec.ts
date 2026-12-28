@@ -48,9 +48,35 @@ test('renders rich PPTX with DrawingML SVG, OMML MathML, SourceMap, and Overlay 
   expect(errors).toEqual([]);
   expect(res.format).toBe('pptx');
   expect(res.surfaceCount).toBe(2);
-  expect(Number(res.svgPathCount)).toBeGreaterThanOrEqual(4);
+  expect(Number(res.svgPathCount)).toBeGreaterThanOrEqual(6);
+  expect(Number(res.markerCount)).toBe(2);
   expect(res.mathCount).toBe(1);
+  expect(res.hasRomanAutoNum).toBe(true);
   expect(Number(res.searchHits)).toBeGreaterThan(0);
   expect(res.overlayConnected).toBe(true);
   expect(res.hiddenAbsent).toBe(true);
+});
+
+test('renders real numbering.docx, section-break.docx, and footnote.docx in WebKit', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.goto('/tests/browser/harness.html');
+  const num = await page.evaluate(() =>
+    (window as unknown as { ooxmlHarness: { renderDocxUrl(url: string): Promise<Record<string, unknown>> } }).ooxmlHarness.renderDocxUrl('/tests/fixtures/numbering.docx'),
+  );
+  expect(Number(num.markerCount)).toBeGreaterThan(0);
+
+  const sec = await page.evaluate(() =>
+    (window as unknown as { ooxmlHarness: { renderDocxUrl(url: string): Promise<Record<string, unknown>> } }).ooxmlHarness.renderDocxUrl('/tests/fixtures/section-break.docx'),
+  );
+  expect(Number(sec.surfaceCount)).toBeGreaterThanOrEqual(2);
+
+  const fn = await page.evaluate(() =>
+    (window as unknown as { ooxmlHarness: { renderDocxUrl(url: string): Promise<Record<string, unknown>> } }).ooxmlHarness.renderDocxUrl('/tests/fixtures/footnote.docx'),
+  );
+  expect(Number(fn.footnoteCount)).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
 });
