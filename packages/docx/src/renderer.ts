@@ -3,8 +3,9 @@
  */
 
 import { MediaUrlCache, type ExternalMediaPolicy } from '@ooxml-renderer/core';
-import { renderDrawingShapeSvg } from '@ooxml-renderer/drawingml';
+import { cssFontFamilyStack, renderDrawingShapeSvg } from '@ooxml-renderer/drawingml';
 import { renderOmmlToMathElement } from '@ooxml-renderer/omml';
+import { computeWordLineHeightPx } from './gdi-line-height';
 import {
   DomOverlayLayer,
   DomSourceMap,
@@ -42,9 +43,25 @@ export interface DocxRenderResult extends RenderResultBase {
   document: DocxDocument;
 }
 
-function applyRunStyle(el: HTMLElement, style: DocxRunStyle): void {
-  if (style.fontFamily) el.style.fontFamily = style.fontFamily;
-  if (style.fontSizePt) el.style.fontSize = `${style.fontSizePt}pt`;
+function applyRunStyle(el: HTMLElement, style: DocxRunStyle, lineMultiple?: number, text?: string): void {
+  if (style.fontFamily || style.eastAsiaFont) {
+    const list = [style.fontFamily, style.eastAsiaFont].filter((f): f is string => Boolean(f));
+    el.style.fontFamily = cssFontFamilyStack(list);
+  }
+  if (style.fontSizePt) {
+    el.style.fontSize = `${style.fontSizePt}pt`;
+    if (lineMultiple === undefined) {
+      const px = computeWordLineHeightPx({
+        fontFamily: el.style.fontFamily || undefined,
+        eastAsiaFont: style.eastAsiaFont,
+        fontSizePx: style.fontSizePt * (4 / 3),
+        fontWeight: style.bold ? 'bold' : 'normal',
+        fontStyle: style.italic ? 'italic' : 'normal',
+        text,
+      });
+      if (px !== null) el.style.lineHeight = `${px}px`;
+    }
+  }
   if (style.bold) el.style.fontWeight = 'bold';
   if (style.italic) el.style.fontStyle = 'italic';
   const dec: string[] = [];
@@ -104,7 +121,7 @@ function renderInlineSync(
             : 'span';
       const span = document.createElement(tag);
       span.textContent = item.text;
-      applyRunStyle(span, item.style);
+      applyRunStyle(span, item.style, undefined, item.text);
       return span;
     }
     case 'deleted': {
@@ -216,13 +233,32 @@ function renderParagraph(
   if (p.pPr.alignment) el.style.textAlign = p.pPr.alignment;
   if (p.pPr.spaceBeforePt !== undefined) el.style.marginTop = `${p.pPr.spaceBeforePt}pt`;
   if (p.pPr.spaceAfterPt !== undefined) el.style.marginBottom = `${p.pPr.spaceAfterPt}pt`;
-  if (p.pPr.lineHeight !== undefined) el.style.lineHeight = String(p.pPr.lineHeight);
+  if (p.pPr.lineHeight !== undefined) {
+    if (typeof p.pPr.lineHeight === 'number' && p.rPr.fontSizePt) {
+      const px = computeWordLineHeightPx({
+        fontFamily: p.rPr.fontFamily,
+        eastAsiaFont: p.rPr.eastAsiaFont,
+        fontSizePx: p.rPr.fontSizePt * (4 / 3),
+        fontWeight: p.rPr.bold ? 'bold' : 'normal',
+        multiple: p.pPr.lineHeight,
+        text: collectInlineText(p.inlines),
+      });
+      el.style.lineHeight = px !== null ? `${px}px` : String(p.pPr.lineHeight);
+    } else {
+      el.style.lineHeight = String(p.pPr.lineHeight);
+    }
+  }
   if (p.pPr.indentLeftPx !== undefined) el.style.marginLeft = `${p.pPr.indentLeftPx}px`;
   if (p.pPr.indentRightPx !== undefined) el.style.marginRight = `${p.pPr.indentRightPx}px`;
   if (p.pPr.firstLineIndentPx !== undefined) el.style.textIndent = `${p.pPr.firstLineIndentPx}px`;
   if (p.pPr.shadingColor) el.style.backgroundColor = p.pPr.shadingColor;
   if (p.pPr.borderBottom) el.style.borderBottom = p.pPr.borderBottom;
-  applyRunStyle(el, p.rPr);
+  applyRunStyle(
+    el,
+    p.rPr,
+    typeof p.pPr.lineHeight === 'number' ? p.pPr.lineHeight : undefined,
+    collectInlineText(p.inlines),
+  );
 
   if (p.listMarker) {
     const marker = document.createElement('span');

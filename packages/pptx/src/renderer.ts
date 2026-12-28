@@ -8,6 +8,7 @@ import {
   type ExternalMediaPolicy,
 } from '@ooxml-renderer/core';
 import {
+  cssFontFamilyStack,
   fillToCssBackground,
   formatCssTransform,
   renderDrawingShapeSvg,
@@ -154,7 +155,7 @@ function renderTextBody(tb: PptxTextBody, container: HTMLElement): void {
           el.rel = 'noopener noreferrer';
         }
         el.textContent = item.text;
-        if (item.style.fontFamily) el.style.fontFamily = item.style.fontFamily;
+        if (item.style.fontFamily) el.style.fontFamily = cssFontFamilyStack(item.style.fontFamily);
         if (item.style.fontSizePt) {
           const scaled = tb.fontScale ? item.style.fontSizePt * tb.fontScale : item.style.fontSizePt;
           el.style.fontSize = `${Math.round(scaled * 100) / 100}pt`;

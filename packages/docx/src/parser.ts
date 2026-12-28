@@ -81,12 +81,15 @@ function parseRunProps(node: SafeXmlNode, theme: DrawingTheme): DocxRunStyle {
 
   const fonts = node.child('rFonts');
   if (fonts.exists) {
+    const eastAsia =
+      fonts.attr('w:eastAsia') ??
+      resolveThemeFontToken(fonts.attr('w:eastAsiaTheme'), theme);
+    if (eastAsia) style.eastAsiaFont = eastAsia;
     const raw =
       fonts.attr('w:ascii') ??
       fonts.attr('w:hAnsi') ??
-      fonts.attr('w:eastAsia') ??
-      resolveThemeFontToken(fonts.attr('w:asciiTheme'), theme) ??
-      resolveThemeFontToken(fonts.attr('w:eastAsiaTheme'), theme);
+      eastAsia ??
+      resolveThemeFontToken(fonts.attr('w:asciiTheme'), theme);
     if (raw) style.fontFamily = raw;
   }
 

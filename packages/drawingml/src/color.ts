@@ -127,6 +127,16 @@ function hslToRgb(h: number, s: number, l: number): [r: number, g: number, b: nu
   ];
 }
 
+function srgbToLinear(c: number): number {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function linearToSrgb(c: number): number {
+  const s = c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
+  return clamp(Math.round(s * 255), 0, 255);
+}
+
 function applyColorModifiers(base: RgbaColor, colorNode: SafeXmlNode): RgbaColor {
   let { r, g, b, a } = base;
   for (const mod of colorNode.children()) {
@@ -146,18 +156,20 @@ function applyColorModifiers(base: RgbaColor, colorNode: SafeXmlNode): RgbaColor
       }
       case 'tint': {
         if (val === undefined) break;
+        // Blend toward white in linear RGB space (IEC 61966-2-1), matching PowerPoint.
         const t = clamp(pctToDecimal(val), 0, 1);
-        r = r * t + 255 * (1 - t);
-        g = g * t + 255 * (1 - t);
-        b = b * t + 255 * (1 - t);
+        r = linearToSrgb(srgbToLinear(r) * t + (1 - t));
+        g = linearToSrgb(srgbToLinear(g) * t + (1 - t));
+        b = linearToSrgb(srgbToLinear(b) * t + (1 - t));
         break;
       }
       case 'shade': {
         if (val === undefined) break;
+        // Blend toward black in linear RGB space (IEC 61966-2-1), matching PowerPoint.
         const s = clamp(pctToDecimal(val), 0, 1);
-        r *= s;
-        g *= s;
-        b *= s;
+        r = linearToSrgb(srgbToLinear(r) * s);
+        g = linearToSrgb(srgbToLinear(g) * s);
+        b = linearToSrgb(srgbToLinear(b) * s);
         break;
       }
       case 'satMod': {

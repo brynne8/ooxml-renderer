@@ -1,0 +1,15 @@
+ooxml-renderer
+Copyright (c) 2026 ooxml-renderer contributors
+
+This project incorporates and adapts high-precision rendering components from:
+
+- docx-renderer (Apache-2.0) — https://github.com/recon-vcs/docx-renderer
+  Derived from docx-preview-sync (millet0328) and docx-preview (Volodymyr Baydalka).
+  Adopted: Word GDI line-height calculation and empirically calibrated CJK/Japanese
+  WORD_CELL_EM table, metric-compatible font fallbacks, SourceMap/OverlayLayer pattern.
+
+- pptx-renderer (Apache-2.0) — https://github.com/aiden0z/pptx-renderer
+  Adopted: linear RGB tint/shade color modifiers (IEC 61966-2-1), CJK/Hangul font
+  fallback stack and alias expansion, affine coordinate transform helpers, clockwise
+  shapeArc SVG conversion, SafeXmlNode, ZipParseLimits, lazySlides/lazyMedia lifecycle,
+  and strict OMML recognition gating.

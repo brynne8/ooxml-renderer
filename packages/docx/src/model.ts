@@ -36,6 +36,7 @@ export interface DocxSectionProps {
 
 export interface DocxRunStyle {
   fontFamily?: string;
+  eastAsiaFont?: string;
   fontSizePt?: number;
   bold?: boolean;
   italic?: boolean;

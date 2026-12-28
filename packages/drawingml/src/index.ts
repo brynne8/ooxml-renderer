@@ -6,3 +6,4 @@ export * from './fill';
 export * from './effects';
 export * from './text-props';
 export * from './svg-renderer';
+export * from './font-resolver';
