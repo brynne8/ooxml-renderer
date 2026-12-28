@@ -6,6 +6,7 @@ import { MediaUrlCache, type ExternalMediaPolicy } from '@ooxml-renderer/core';
 import { cssFontFamilyStack, renderDrawingShapeSvg } from '@ooxml-renderer/drawingml';
 import { renderOmmlToMathElement } from '@ooxml-renderer/omml';
 import { computeWordLineHeightPx } from './gdi-line-height';
+import { computeAutoParagraphMarginsPt, computeDocGridLineHeightPx } from './doc-grid';
 import {
   DomOverlayLayer,
   DomSourceMap,
@@ -226,6 +227,7 @@ function renderParagraph(
   mediaCache: MediaUrlCache,
   asyncTasks: Promise<void>[],
   options: DocxRenderOptions,
+  section?: DocxSectionProps,
 ): HTMLElement {
   const el = document.createElement('p');
   el.dataset.rendererPath = p.path;
@@ -233,6 +235,16 @@ function renderParagraph(
   if (p.pPr.alignment) el.style.textAlign = p.pPr.alignment;
   if (p.pPr.spaceBeforePt !== undefined) el.style.marginTop = `${p.pPr.spaceBeforePt}pt`;
   if (p.pPr.spaceAfterPt !== undefined) el.style.marginBottom = `${p.pPr.spaceAfterPt}pt`;
+  if (p.pPr.beforeAutospacing || p.pPr.afterAutospacing) {
+    const auto = computeAutoParagraphMarginsPt({
+      beforeAutospacing: p.pPr.beforeAutospacing,
+      afterAutospacing: p.pPr.afterAutospacing,
+      fontSizePt: p.rPr.fontSizePt,
+    });
+    if (auto.marginTopPt !== undefined) el.style.marginTop = `${auto.marginTopPt}pt`;
+    if (auto.marginBottomPt !== undefined) el.style.marginBottom = `${auto.marginBottomPt}pt`;
+  }
+  const pText = collectInlineText(p.inlines);
   if (p.pPr.lineHeight !== undefined) {
     if (typeof p.pPr.lineHeight === 'number' && p.rPr.fontSizePt) {
       const px = computeWordLineHeightPx({
@@ -241,12 +253,41 @@ function renderParagraph(
         fontSizePx: p.rPr.fontSizePt * (4 / 3),
         fontWeight: p.rPr.bold ? 'bold' : 'normal',
         multiple: p.pPr.lineHeight,
-        text: collectInlineText(p.inlines),
+        text: pText,
       });
-      el.style.lineHeight = px !== null ? `${px}px` : String(p.pPr.lineHeight);
+      const snapped = computeDocGridLineHeightPx({
+        docGrid: section?.docGrid,
+        snapToGrid: p.pPr.snapToGrid ?? true,
+        lineRule: p.pPr.lineRule,
+        multiple: p.pPr.lineHeight,
+        hasOwnLineRule: p.pPr.hasOwnLineRule ?? false,
+        naturalLineHeightPx: px ?? p.rPr.fontSizePt * (4 / 3) * 1.2,
+        text: pText,
+      });
+      const finalPx = snapped ?? px;
+      el.style.lineHeight = finalPx !== null ? `${finalPx}px` : String(p.pPr.lineHeight);
     } else {
       el.style.lineHeight = String(p.pPr.lineHeight);
     }
+  } else if (section?.docGrid && p.rPr.fontSizePt) {
+    const natural =
+      computeWordLineHeightPx({
+        fontFamily: p.rPr.fontFamily,
+        eastAsiaFont: p.rPr.eastAsiaFont,
+        fontSizePx: p.rPr.fontSizePt * (4 / 3),
+        fontWeight: p.rPr.bold ? 'bold' : 'normal',
+        text: pText,
+      }) ?? p.rPr.fontSizePt * (4 / 3) * 1.2;
+    const snapped = computeDocGridLineHeightPx({
+      docGrid: section.docGrid,
+      snapToGrid: p.pPr.snapToGrid ?? true,
+      lineRule: 'auto',
+      multiple: 1,
+      hasOwnLineRule: false,
+      naturalLineHeightPx: natural,
+      text: pText,
+    });
+    if (snapped !== null) el.style.lineHeight = `${snapped}px`;
   }
   if (p.pPr.indentLeftPx !== undefined) el.style.marginLeft = `${p.pPr.indentLeftPx}px`;
   if (p.pPr.indentRightPx !== undefined) el.style.marginRight = `${p.pPr.indentRightPx}px`;
@@ -257,7 +298,7 @@ function renderParagraph(
     el,
     p.rPr,
     typeof p.pPr.lineHeight === 'number' ? p.pPr.lineHeight : undefined,
-    collectInlineText(p.inlines),
+    pText,
   );
 
   if (p.listMarker) {
@@ -457,7 +498,7 @@ export async function renderDocxDocument(
     for (const blk of slice.blocks) {
       paths.push(blk.path);
       if (blk.kind === 'paragraph') {
-        pageEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options));
+        pageEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options, sec));
       } else if (blk.kind === 'table') {
         pageEl.appendChild(renderTable(blk, mediaCache, asyncTasks, options));
       }

@@ -5,11 +5,17 @@ This project incorporates and adapts high-precision rendering components from:
 
 - docx-renderer (Apache-2.0) — https://github.com/recon-vcs/docx-renderer
   Derived from docx-preview-sync (millet0328) and docx-preview (Volodymyr Baydalka).
-  Adopted: Word GDI line-height calculation and empirically calibrated CJK/Japanese
-  WORD_CELL_EM table, metric-compatible font fallbacks, SourceMap/OverlayLayer pattern.
+  Adopted:
+  - Word GDI line-height calculation and empirically calibrated CJK/Japanese WORD_CELL_EM table
+  - Document grid snapping and HTML-style automatic paragraph spacing (doc-grid.ts)
+  - Pagination break-decision, keepWithNext run grouping, and parity-blank policy (pagination-policy.ts)
+  - Metric-compatible font fallbacks and SourceMap/OverlayLayer pattern
 
 - pptx-renderer (Apache-2.0) — https://github.com/aiden0z/pptx-renderer
-  Adopted: linear RGB tint/shade color modifiers (IEC 61966-2-1), CJK/Hangul font
-  fallback stack and alias expansion, affine coordinate transform helpers, clockwise
-  shapeArc SVG conversion, SafeXmlNode, ZipParseLimits, lazySlides/lazyMedia lifecycle,
-  and strict OMML recognition gating.
+  Adopted:
+  - Compiled ECMA-376 DrawingML preset geometry runtime & generated subset
+    (ooxml-geometry-runtime.ts, generated/ooxmlPresetGeometrySubset.ts — 28 flowcharts + donut)
+  - Linear RGB tint/shade color modifiers (IEC 61966-2-1)
+  - CJK/Hangul font fallback stack and alias expansion
+  - Affine coordinate transform helpers and clockwise shapeArc SVG conversion
+  - SafeXmlNode, ZipParseLimits, lazySlides/lazyMedia lifecycle, and strict OMML recognition gating

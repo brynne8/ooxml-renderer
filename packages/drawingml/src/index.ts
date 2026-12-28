@@ -7,3 +7,4 @@ export * from './effects';
 export * from './text-props';
 export * from './svg-renderer';
 export * from './font-resolver';
+export * from './ooxml-geometry-runtime';

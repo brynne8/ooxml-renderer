@@ -166,16 +166,29 @@ function parseParagraphProps(node: SafeXmlNode, theme: DrawingTheme): DocxParagr
     const before = spacing.numAttr('w:before');
     const after = spacing.numAttr('w:after');
     const line = spacing.numAttr('w:line');
-    const lineRule = spacing.attr('w:lineRule') ?? 'auto';
+    const rawRule = spacing.attr('w:lineRule');
+    const lineRule: 'auto' | 'exact' | 'atLeast' =
+      rawRule === 'exact' || rawRule === 'atLeast' ? rawRule : 'auto';
     if (before !== undefined) style.spaceBeforePt = twipToPt(before);
     if (after !== undefined) style.spaceAfterPt = twipToPt(after);
+    if (spacing.attr('w:beforeAutospacing') !== undefined) {
+      style.beforeAutospacing = spacing.boolAttr('w:beforeAutospacing', false);
+    }
+    if (spacing.attr('w:afterAutospacing') !== undefined) {
+      style.afterAutospacing = spacing.boolAttr('w:afterAutospacing', false);
+    }
     if (line !== undefined) {
+      style.lineRule = lineRule;
+      style.hasOwnLineRule = rawRule !== undefined;
       if (lineRule === 'auto') {
         style.lineHeight = Math.round((line / 240) * 1000) / 1000;
       } else {
         style.lineHeight = `${twipToPt(line)}pt`;
       }
     }
+  }
+  if (node.child('snapToGrid').exists) {
+    style.snapToGrid = node.child('snapToGrid').boolAttr('w:val', true);
   }
 
   const ind = node.child('ind');
@@ -288,6 +301,32 @@ function parseSectionProps(sectPr: SafeXmlNode): DocxSectionProps {
   const pgMar = sectPr.child('pgMar');
   const headerRef = sectPr.child('headerReference');
   const footerRef = sectPr.child('footerReference');
+  const typeAttr = sectPr.child('type').attr('w:val');
+  const sectionType =
+    typeAttr === 'continuous' ||
+    typeAttr === 'evenPage' ||
+    typeAttr === 'oddPage' ||
+    typeAttr === 'nextColumn'
+      ? typeAttr
+      : typeAttr === 'nextPage'
+        ? 'nextPage'
+        : undefined;
+  const pageNumberStart = sectPr.child('pgNumType').intAttr('w:start');
+  const dgNode = sectPr.child('docGrid');
+  const dgTypeRaw = dgNode.attr('w:type');
+  const dgType: 'default' | 'lines' | 'linesAndChars' | 'snapToChars' =
+    dgTypeRaw === 'lines' ||
+    dgTypeRaw === 'linesAndChars' ||
+    dgTypeRaw === 'snapToChars'
+      ? dgTypeRaw
+      : 'default';
+  const docGrid = dgNode.exists
+    ? {
+        type: dgType,
+        linePitchTwip: dgNode.numAttr('w:linePitch') ?? 360,
+        charSpace: dgNode.numAttr('w:charSpace'),
+      }
+    : undefined;
 
   return {
     pageSize: {
@@ -304,6 +343,9 @@ function parseSectionProps(sectPr: SafeXmlNode): DocxSectionProps {
     },
     headerRelId: headerRef.attr('r:id'),
     footerRelId: footerRef.attr('r:id'),
+    type: sectionType,
+    pageNumberStart,
+    docGrid,
   };
 }
 

@@ -11,6 +11,7 @@ import {
   cssFontFamilyStack,
   fillToCssBackground,
   formatCssTransform,
+  getOoxmlPresetTextRectangle,
   renderDrawingShapeSvg,
 } from '@ooxml-renderer/drawingml';
 import { renderOmmlToMathElement } from '@ooxml-renderer/omml';
@@ -208,7 +209,22 @@ function createShapeElement(node: PptxShapeNode): HTMLElement {
     const textLayer = document.createElement('div');
     textLayer.className = 'ooxml-pptx-text';
     textLayer.style.position = 'absolute';
-    textLayer.style.inset = '0';
+    const textRect = !node.customPaths?.length
+      ? getOoxmlPresetTextRectangle(
+          node.preset,
+          node.transform.width,
+          node.transform.height,
+          node.adjustments ? new Map(Object.entries(node.adjustments)) : undefined,
+        )
+      : null;
+    if (textRect && textRect.w > 0 && textRect.h > 0) {
+      textLayer.style.left = `${textRect.x}px`;
+      textLayer.style.top = `${textRect.y}px`;
+      textLayer.style.width = `${textRect.w}px`;
+      textLayer.style.height = `${textRect.h}px`;
+    } else {
+      textLayer.style.inset = '0';
+    }
     renderTextBody(node.textBody, textLayer);
     wrap.appendChild(textLayer);
   }

@@ -11,6 +11,10 @@ import {
   presetGeometryToSvgPaths,
   type PresetAdjustments,
 } from './geometry';
+import {
+  getOoxmlPresetShapePaths,
+  type OoxmlPresetPathFill,
+} from './ooxml-geometry-runtime';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -184,12 +188,51 @@ export function renderDrawingShapeSvg(options: RenderShapeSvgOptions): SVGSVGEle
     );
   }
 
+  const isLine = options.preset === 'line' || options.preset === 'straightConnector1';
+  const compound = isCompoundPreset(options.preset);
+
+  // Prefer the compiled ECMA-376 preset geometry runtime (28 flowcharts + donut)
+  // before falling back to handwritten preset paths.
+  const compiledPaths = !options.customPaths?.length
+    ? getOoxmlPresetShapePaths(
+        options.preset,
+        w,
+        h,
+        options.adjustments ? new Map(Object.entries(options.adjustments)) : undefined,
+      )
+    : null;
+
+  if (compiledPaths && compiledPaths.length > 0) {
+    const shadeFill = (mode: OoxmlPresetPathFill): string => {
+      if (mode === 'none') return 'none';
+      if (fillAttr === 'none' || fillAttr.startsWith('url(')) return fillAttr;
+      return fillAttr;
+    };
+    compiledPaths.forEach((rec, idx) => {
+      const pathEl = document.createElementNS(SVG_NS, 'path');
+      pathEl.setAttribute('d', rec.d);
+      pathEl.setAttribute('fill', shadeFill(rec.fill));
+      if (options.preset === 'donut') {
+        pathEl.setAttribute('fill-rule', 'evenodd');
+      }
+      if (rec.stroke && options.stroke) {
+        pathEl.setAttribute('stroke', options.stroke.color);
+        pathEl.setAttribute('stroke-width', String(options.stroke.widthPx));
+        const dash = dashArrayFor(options.stroke.dashStyle);
+        if (dash) pathEl.setAttribute('stroke-dasharray', dash);
+        if (headMarkerId && idx === 0) pathEl.setAttribute('marker-start', `url(#${headMarkerId})`);
+        if (tailMarkerId && idx === compiledPaths.length - 1) {
+          pathEl.setAttribute('marker-end', `url(#${tailMarkerId})`);
+        }
+      }
+      svg.appendChild(pathEl);
+    });
+    return svg;
+  }
+
   const paths = options.customPaths?.length
     ? options.customPaths
     : presetGeometryToSvgPaths(options.preset, w, h, options.adjustments);
-
-  const isLine = options.preset === 'line' || options.preset === 'straightConnector1';
-  const compound = isCompoundPreset(options.preset);
 
   paths.forEach((d, idx) => {
     const pathEl = document.createElementNS(SVG_NS, 'path');

@@ -11,7 +11,9 @@ import type {
 } from '@ooxml-renderer/drawingml';
 import type { OmmlParseResult } from '@ooxml-renderer/omml';
 import type { SafeZipPackage } from '@ooxml-renderer/core';
+import type { DocGridProps } from './doc-grid';
 import type { DocxNumbering, ResolvedListMarker } from './numbering';
+import type { SectionBreakKind } from './pagination-policy';
 
 export interface DocxLength {
   widthPx: number;
@@ -32,6 +34,9 @@ export interface DocxSectionProps {
   margins: DocxMargins;
   headerRelId?: string;
   footerRelId?: string;
+  type?: SectionBreakKind;
+  pageNumberStart?: number;
+  docGrid?: DocGridProps;
 }
 
 export interface DocxRunStyle {
@@ -51,7 +56,12 @@ export interface DocxParagraphStyle {
   alignment?: 'left' | 'center' | 'right' | 'justify';
   spaceBeforePt?: number;
   spaceAfterPt?: number;
+  beforeAutospacing?: boolean;
+  afterAutospacing?: boolean;
   lineHeight?: number | string;
+  lineRule?: 'auto' | 'exact' | 'atLeast';
+  hasOwnLineRule?: boolean;
+  snapToGrid?: boolean;
   indentLeftPx?: number;
   indentRightPx?: number;
   firstLineIndentPx?: number;
