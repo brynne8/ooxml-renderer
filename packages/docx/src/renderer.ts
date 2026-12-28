@@ -8,6 +8,14 @@ import { renderOmmlToMathElement } from '@ooxml-renderer/omml';
 import { computeWordLineHeightPx } from './gdi-line-height';
 import { computeAutoParagraphMarginsPt, computeDocGridLineHeightPx } from './doc-grid';
 import {
+  decideBreakAction,
+  keepWithNextRunStart,
+  needsParityBlankPage,
+  repeatingTableHeaderCount,
+  requiredFirstPageParity,
+  type PaginationBlockDescriptor,
+} from './pagination-policy';
+import {
   DomOverlayLayer,
   DomSourceMap,
   loadConfiguredFonts,
@@ -465,11 +473,11 @@ export async function renderDocxDocument(
   const pageSlices = splitBlocksIntoPages(doc.blocks, doc.section);
   const surfaces: SurfaceHandle[] = [];
 
-  pageSlices.forEach((slice, index) => {
-    const sec = slice.section;
+  const createPageShell = (sec: DocxSectionProps, pageIndex: number, isParityBlank = false): HTMLElement => {
     const pageEl = document.createElement('section');
     pageEl.className = 'ooxml-docx-page';
-    pageEl.dataset.pageIndex = String(index);
+    pageEl.dataset.pageIndex = String(pageIndex);
+    if (isParityBlank) pageEl.dataset.parityBlank = 'true';
     pageEl.style.position = 'relative';
     pageEl.style.boxSizing = 'border-box';
     pageEl.style.width = `${sec.pageSize.widthPx}px`;
@@ -477,7 +485,10 @@ export async function renderDocxDocument(
     pageEl.style.padding = `${sec.margins.topPx}px ${sec.margins.rightPx}px ${sec.margins.bottomPx}px ${sec.margins.leftPx}px`;
     pageEl.style.background = '#ffffff';
     pageEl.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.16)';
+    return pageEl;
+  };
 
+  const attachHeaderFooter = (pageEl: HTMLElement, sec: DocxSectionProps): void => {
     if (options.renderHeaders !== false && sec.headerRelId) {
       const header = doc.headers.get(sec.headerRelId);
       if (header) {
@@ -488,47 +499,11 @@ export async function renderDocxDocument(
         hdrEl.style.left = `${sec.margins.leftPx}px`;
         hdrEl.style.right = `${sec.margins.rightPx}px`;
         for (const blk of header.blocks) {
-          if (blk.kind === 'paragraph') hdrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options));
+          if (blk.kind === 'paragraph') hdrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options, sec));
         }
         pageEl.appendChild(hdrEl);
       }
     }
-
-    const paths: string[] = [];
-    for (const blk of slice.blocks) {
-      paths.push(blk.path);
-      if (blk.kind === 'paragraph') {
-        pageEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options, sec));
-      } else if (blk.kind === 'table') {
-        pageEl.appendChild(renderTable(blk, mediaCache, asyncTasks, options));
-      }
-    }
-
-    if (options.renderFootnotes !== false && doc.footnotes.size > 0) {
-      const fnIds = collectFootnoteIds(slice.blocks);
-      if (fnIds.length > 0) {
-        const fnArea = document.createElement('aside');
-        fnArea.className = 'ooxml-docx-footnotes';
-        fnArea.style.marginTop = '24px';
-        fnArea.style.paddingTop = '8px';
-        fnArea.style.borderTop = '1px solid #94a3b8';
-        fnArea.style.fontSize = '0.85em';
-        for (const id of fnIds) {
-          const fn = doc.footnotes.get(id);
-          if (!fn) continue;
-          const itemEl = document.createElement('div');
-          itemEl.dataset.footnoteId = id;
-          for (const blk of fn.blocks) {
-            if (blk.kind === 'paragraph') {
-              itemEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options));
-            }
-          }
-          fnArea.appendChild(itemEl);
-        }
-        pageEl.appendChild(fnArea);
-      }
-    }
-
     if (options.renderFooters !== false && sec.footerRelId) {
       const footer = doc.footers.get(sec.footerRelId);
       if (footer) {
@@ -539,23 +514,229 @@ export async function renderDocxDocument(
         ftrEl.style.left = `${sec.margins.leftPx}px`;
         ftrEl.style.right = `${sec.margins.rightPx}px`;
         for (const blk of footer.blocks) {
-          if (blk.kind === 'paragraph') ftrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options));
+          if (blk.kind === 'paragraph') ftrEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options, sec));
         }
         pageEl.appendChild(ftrEl);
       }
     }
+  };
 
-    wrapper.appendChild(pageEl);
-    surfaces.push({
-      index,
-      element: pageEl,
-      widthPx: sec.pageSize.widthPx,
-      heightPx: sec.pageSize.heightPx,
-      paths,
-    });
-  });
-
+  // Attach wrapper early so real browsers can measure block heights for automatic pagination.
   container.appendChild(wrapper);
+
+  const measureBodyHeight = (bodyEl: HTMLElement): number =>
+    bodyEl.getBoundingClientRect().height || bodyEl.offsetHeight || 0;
+
+  for (const slice of pageSlices) {
+    const sec = slice.section;
+    const reqParity = requiredFirstPageParity({
+      sectionType: sec.type,
+      pageNumberStart: sec.pageNumberStart,
+    });
+    if (surfaces.length > 0 && needsParityBlankPage(surfaces.length + 1, reqParity)) {
+      const blankIdx = surfaces.length;
+      const blankEl = createPageShell(sec, blankIdx, true);
+      wrapper.appendChild(blankEl);
+      surfaces.push({
+        index: blankIdx,
+        element: blankEl,
+        widthPx: sec.pageSize.widthPx,
+        heightPx: sec.pageSize.heightPx,
+        paths: [],
+      });
+    }
+
+    const contentMaxHeight = Math.max(
+      120,
+      sec.pageSize.heightPx - sec.margins.topPx - sec.margins.bottomPx,
+    );
+
+    const openNewPage = (): {
+      pageEl: HTMLElement;
+      bodyEl: HTMLElement;
+      paths: string[];
+      descriptors: PaginationBlockDescriptor[];
+      elements: HTMLElement[];
+    } => {
+      const pageEl = createPageShell(sec, surfaces.length);
+      const bodyEl = document.createElement('div');
+      bodyEl.className = 'ooxml-docx-page-body';
+      pageEl.appendChild(bodyEl);
+      wrapper.appendChild(pageEl);
+      const state = {
+        pageEl,
+        bodyEl,
+        paths: [] as string[],
+        descriptors: [] as PaginationBlockDescriptor[],
+        elements: [] as HTMLElement[],
+      };
+      return state;
+    };
+
+    const finalizePage = (
+      state: ReturnType<typeof openNewPage>,
+      pageBlocks: DocxBlock[],
+    ): void => {
+      if (options.renderFootnotes !== false && doc.footnotes.size > 0) {
+        const fnIds = collectFootnoteIds(pageBlocks);
+        if (fnIds.length > 0) {
+          const fnArea = document.createElement('aside');
+          fnArea.className = 'ooxml-docx-footnotes';
+          fnArea.style.marginTop = '24px';
+          fnArea.style.paddingTop = '8px';
+          fnArea.style.borderTop = '1px solid #94a3b8';
+          fnArea.style.fontSize = '0.85em';
+          for (const id of fnIds) {
+            const fn = doc.footnotes.get(id);
+            if (!fn) continue;
+            const itemEl = document.createElement('div');
+            itemEl.dataset.footnoteId = id;
+            for (const blk of fn.blocks) {
+              if (blk.kind === 'paragraph') {
+                itemEl.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options, sec));
+              }
+            }
+            fnArea.appendChild(itemEl);
+          }
+          state.bodyEl.appendChild(fnArea);
+        }
+      }
+      attachHeaderFooter(state.pageEl, sec);
+      surfaces.push({
+        index: surfaces.length,
+        element: state.pageEl,
+        widthPx: sec.pageSize.widthPx,
+        heightPx: sec.pageSize.heightPx,
+        paths: state.paths,
+      });
+    };
+
+    let current = openNewPage();
+    let currentBlocks: DocxBlock[] = [];
+    let canMeasure = false;
+
+    const pushRendered = (
+      blk: DocxBlock,
+      el: HTMLElement,
+      desc: PaginationBlockDescriptor,
+    ): void => {
+      current.bodyEl.appendChild(el);
+      current.elements.push(el);
+      current.descriptors.push(desc);
+      current.paths.push(blk.path);
+      currentBlocks.push(blk);
+    };
+
+    for (const blk of slice.blocks) {
+      if (blk.kind !== 'paragraph' && blk.kind !== 'table') continue;
+
+      const el =
+        blk.kind === 'paragraph'
+          ? renderParagraph(blk, mediaCache, asyncTasks, options, sec)
+          : renderTable(blk, mediaCache, asyncTasks, options);
+      const desc: PaginationBlockDescriptor = {
+        isTable: blk.kind === 'table',
+        keepWithNext: blk.kind === 'paragraph' ? blk.pPr.keepWithNext : false,
+        pageBreakBefore: blk.kind === 'paragraph' ? blk.pPr.pageBreakBefore : false,
+      };
+
+      current.bodyEl.appendChild(el);
+      const height = measureBodyHeight(current.bodyEl);
+      if (height > 0) canMeasure = true;
+
+      if (canMeasure && current.elements.length > 0 && height > contentMaxHeight + 0.5) {
+        const decision = decideBreakAction({
+          overflow: 'full',
+          block: desc,
+          isFirstPageElement: false,
+        });
+
+        // Split oversized tables row-by-row when possible, repeating leading <w:tblHeader> rows.
+        if (blk.kind === 'table' && blk.rows.length > 1) {
+          const headerCount = repeatingTableHeaderCount(blk.rows);
+          current.bodyEl.removeChild(el);
+          const allTrs = Array.from(el.querySelectorAll(':scope > tbody > tr'));
+          const headerTrs = allTrs.slice(0, headerCount);
+          const dataTrs = allTrs.slice(headerCount);
+
+          let splitIdx = 0;
+          const partialTbl = el.cloneNode(false) as HTMLTableElement;
+          const colgroup = el.querySelector(':scope > colgroup');
+          if (colgroup) partialTbl.appendChild(colgroup.cloneNode(true));
+          const partialBody = document.createElement('tbody');
+          for (const hTr of headerTrs) partialBody.appendChild(hTr.cloneNode(true));
+          partialTbl.appendChild(partialBody);
+          current.bodyEl.appendChild(partialTbl);
+
+          for (let r = 0; r < dataTrs.length; r++) {
+            partialBody.appendChild(dataTrs[r].cloneNode(true));
+            if (measureBodyHeight(current.bodyEl) > contentMaxHeight + 0.5) {
+              partialBody.removeChild(partialBody.lastChild!);
+              break;
+            }
+            splitIdx = r + 1;
+          }
+
+          if (splitIdx > 0 && splitIdx < dataTrs.length) {
+            current.elements.push(partialTbl);
+            current.descriptors.push({ ...desc, tableHasBreak: true, tableHasSplitPrefix: true });
+            current.paths.push(blk.path);
+            currentBlocks.push(blk);
+
+            finalizePage(current, currentBlocks);
+            current = openNewPage();
+            currentBlocks = [];
+
+            const contTbl = el.cloneNode(false) as HTMLTableElement;
+            if (colgroup) contTbl.appendChild(colgroup.cloneNode(true));
+            const contBody = document.createElement('tbody');
+            for (const hTr of headerTrs) contBody.appendChild(hTr.cloneNode(true));
+            for (let r = splitIdx; r < dataTrs.length; r++) {
+              contBody.appendChild(dataTrs[r].cloneNode(true));
+            }
+            contTbl.appendChild(contBody);
+            pushRendered(blk, contTbl, desc);
+            continue;
+          }
+          current.bodyEl.removeChild(partialTbl);
+          current.bodyEl.appendChild(el);
+        }
+
+        if (decision.action === 'break') {
+          current.bodyEl.removeChild(el);
+          // Pull consecutive preceding keepWithNext paragraphs (headings) onto the next page.
+          const runStart = keepWithNextRunStart(current.descriptors, current.descriptors.length);
+          const carryElements = runStart > 0 ? current.elements.splice(runStart) : [];
+          const carryDescs = runStart > 0 ? current.descriptors.splice(runStart) : [];
+          const carryPaths = runStart > 0 ? current.paths.splice(runStart) : [];
+          const carryBlocks = runStart > 0 ? currentBlocks.splice(runStart) : [];
+          for (const carried of carryElements) carried.remove();
+
+          finalizePage(current, currentBlocks);
+          current = openNewPage();
+          currentBlocks = [];
+
+          carryElements.forEach((cEl, i) => {
+            current.bodyEl.appendChild(cEl);
+            current.elements.push(cEl);
+            current.descriptors.push(carryDescs[i]);
+            current.paths.push(carryPaths[i]);
+            currentBlocks.push(carryBlocks[i]);
+          });
+          pushRendered(blk, el, desc);
+          continue;
+        }
+      }
+
+      current.elements.push(el);
+      current.descriptors.push(desc);
+      current.paths.push(blk.path);
+      currentBlocks.push(blk);
+    }
+
+    finalizePage(current, currentBlocks);
+  }
+
   await Promise.allSettled(asyncTasks);
 
   const sourceMap = new DomSourceMap(wrapper);

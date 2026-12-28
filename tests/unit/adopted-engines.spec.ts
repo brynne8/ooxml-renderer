@@ -13,8 +13,11 @@ import {
   decideBreakAction,
   keepWithNextRunStart,
   needsParityBlankPage,
+  repeatingTableHeaderCount,
   requiredFirstPageParity,
 } from '@ooxml-renderer/docx';
+import { getPredefinedTableStyle, PREDEFINED_STYLE_COUNT, parsePptx } from '@ooxml-renderer/pptx';
+import { buildSamplePptx } from '../helpers/build-pptx';
 
 describe('adopted ECMA-376 compiled geometry runtime', () => {
   it('loads all 28 flowcharts plus donut with multi-path metadata', () => {
@@ -133,5 +136,31 @@ describe('adopted docx docGrid & pagination policy kernels', () => {
     ).toBe('odd');
     expect(needsParityBlankPage(2, 'odd')).toBe(true);
     expect(needsParityBlankPage(3, 'odd')).toBe(false);
+
+    // Repeating table header guard: all-header table never repeats.
+    expect(
+      repeatingTableHeaderCount([{ isHeader: true }, { isHeader: false }, { isHeader: false }]),
+    ).toBe(1);
+    expect(repeatingTableHeaderCount([{ isHeader: true }, { isHeader: true }])).toBe(0);
+  });
+});
+
+describe('adopted PowerPoint predefined table styles (74 UUIDs)', () => {
+  it('resolves built-in Office tableStyleId UUIDs through theme colors', async () => {
+    expect(PREDEFINED_STYLE_COUNT).toBe(74);
+    const medium2Accent1 = getPredefinedTableStyle('{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}');
+    expect(medium2Accent1).toBeDefined();
+
+    const pres = await parsePptx(await buildSamplePptx());
+    const nodes = await pres.slides[0].getNodes();
+    const tbl = nodes.find((n) => n.kind === 'table');
+    expect(tbl).toBeDefined();
+    if (tbl && tbl.kind === 'table') {
+      // Header row resolved from Medium-Style-2 accent1 (#2563EB) without explicit local cell fill.
+      expect(tbl.rows[0].cells[0].fillColor).toBe('#2563eb');
+      expect(tbl.rows[0].cells[0].bold).toBe(true);
+      // Banded body row gets a derived tint fill automatically.
+      expect(tbl.rows[1].cells[0].fillColor).toBeDefined();
+    }
   });
 });

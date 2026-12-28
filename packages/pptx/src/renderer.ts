@@ -314,6 +314,8 @@ function createTableElement(node: PptxTableNode): HTMLElement {
       if (cell.colSpan > 1) td.colSpan = cell.colSpan;
       if (cell.rowSpan > 1) td.rowSpan = cell.rowSpan;
       if (cell.fillColor) td.style.backgroundColor = cell.fillColor;
+      if (cell.textColor) td.style.color = cell.textColor;
+      if (cell.bold) td.style.fontWeight = 'bold';
       td.style.borderTop = cell.borders?.top
         ? `${cell.borders.top.widthPx}px solid ${cell.borders.top.color}`
         : '1px solid rgba(0,0,0,0.15)';

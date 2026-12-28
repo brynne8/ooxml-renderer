@@ -13,7 +13,8 @@ test('renders real a.docx in WebKit via universal viewer-kit contract', async ({
 
   expect(errors).toEqual([]);
   expect(res.format).toBe('docx');
-  expect(Number(res.surfaceCount)).toBeGreaterThanOrEqual(1);
+  // Real WebKit DOM measurement auto-paginates a.docx into multiple pages.
+  expect(Number(res.surfaceCount)).toBeGreaterThanOrEqual(2);
   expect(res.hasSourceMap).toBe(true);
 });
 

@@ -36,6 +36,7 @@ import {
   type DrawingTheme,
 } from '@ooxml-renderer/drawingml';
 import { parseOmml } from '@ooxml-renderer/omml';
+import { getPredefinedTableStyle } from './predefined-table-styles';
 import type {
   PptxBackground,
   PptxGroupNode,
@@ -251,6 +252,7 @@ interface NodeParseContext {
   basePartPath: string;
   rels: RelationshipMap;
   theme: DrawingTheme;
+  tableStyles?: ReadonlyMap<string, SafeXmlNode>;
   layoutPlaceholders?: readonly PptxShapeNode[];
   masterPlaceholders?: readonly PptxShapeNode[];
   pathPrefix: string;
@@ -389,6 +391,26 @@ function parsePicNode(node: SafeXmlNode, index: number, ctx: NodeParseContext): 
   };
 }
 
+function resolveTableStylePart(
+  tblStyle: SafeXmlNode | undefined,
+  partName: string,
+  theme: DrawingTheme,
+): { fillColor?: string; textColor?: string; bold?: boolean } {
+  if (!tblStyle || !tblStyle.exists) return {};
+  const part = tblStyle.child(partName);
+  if (!part.exists) return {};
+  const fill = parseDrawingFill(part.path('tcStyle', 'fill'), theme);
+  const tcTx = part.child('tcTxStyle');
+  const textColor = tcTx.exists ? (resolveDrawingColorCss(tcTx, theme) ?? undefined) : undefined;
+  const bAttr = tcTx.attr('b');
+  const bold = bAttr === 'on' || bAttr === '1' || bAttr === 'true' ? true : undefined;
+  return {
+    fillColor: fill?.kind === 'solid' ? fill.color : undefined,
+    textColor,
+    bold,
+  };
+}
+
 function parseTableNode(node: SafeXmlNode, index: number, ctx: NodeParseContext): PptxTableNode | null {
   const cNvPr = node.path('nvGraphicFramePr', 'cNvPr');
   const id = cNvPr.attr('id') ?? `tbl-${index}`;
@@ -397,23 +419,74 @@ function parseTableNode(node: SafeXmlNode, index: number, ctx: NodeParseContext)
   const tbl = node.path('graphic', 'graphicData', 'tbl');
   if (!transform || !tbl.exists) return null;
 
+  const tblPr = tbl.child('tblPr');
+  const styleId = tblPr.child('tableStyleId').textContent.trim();
+  const tblStyle = styleId
+    ? (ctx.tableStyles?.get(styleId) ?? getPredefinedTableStyle(styleId))
+    : undefined;
+  const firstRowOn = tblPr.boolAttr('firstRow', false);
+  const lastRowOn = tblPr.boolAttr('lastRow', false);
+  const firstColOn = tblPr.boolAttr('firstCol', false);
+  const lastColOn = tblPr.boolAttr('lastCol', false);
+  const bandRowOn = tblPr.boolAttr('bandRow', false);
+  const bandColOn = tblPr.boolAttr('bandCol', false);
+
+  const wholeTblStyle = resolveTableStylePart(tblStyle, 'wholeTbl', ctx.theme);
+  const firstRowStyle = firstRowOn ? resolveTableStylePart(tblStyle, 'firstRow', ctx.theme) : {};
+  const lastRowStyle = lastRowOn ? resolveTableStylePart(tblStyle, 'lastRow', ctx.theme) : {};
+  const firstColStyle = firstColOn ? resolveTableStylePart(tblStyle, 'firstCol', ctx.theme) : {};
+  const lastColStyle = lastColOn ? resolveTableStylePart(tblStyle, 'lastCol', ctx.theme) : {};
+  const band1HStyle = bandRowOn ? resolveTableStylePart(tblStyle, 'band1H', ctx.theme) : {};
+  const band2HStyle = bandRowOn ? resolveTableStylePart(tblStyle, 'band2H', ctx.theme) : {};
+  const band1VStyle = bandColOn ? resolveTableStylePart(tblStyle, 'band1V', ctx.theme) : {};
+
   const colWidthsPx = tbl
     .child('tblGrid')
     .children('gridCol')
     .map((c) => emuToPx(c.numAttr('w') ?? 914400));
 
-  const rows: PptxTableRow[] = tbl.children('tr').map((tr) => {
+  const trNodes = tbl.children('tr');
+  const rowCount = trNodes.length;
+  const rows: PptxTableRow[] = trNodes.map((tr, rIdx) => {
     const heightPx = emuToPx(tr.numAttr('h') ?? 370840);
-    const cells: PptxTableCell[] = tr.children('tc').map((tc) => {
+    const tcNodes = tr.children('tc');
+    const colCount = tcNodes.length;
+    const isFirstRow = firstRowOn && rIdx === 0;
+    const isLastRow = lastRowOn && rIdx === rowCount - 1;
+    const dataRowIdx = firstRowOn ? rIdx - 1 : rIdx;
+
+    const cells: PptxTableCell[] = tcNodes.map((tc, cIdx) => {
       const tcPr = tc.child('tcPr');
-      const fill = parseDrawingFill(tcPr, ctx.theme);
+      const localFill = parseDrawingFill(tcPr, ctx.theme);
+      const isFirstCol = firstColOn && cIdx === 0;
+      const isLastCol = lastColOn && cIdx === colCount - 1;
+
+      const rowBand =
+        !isFirstRow && !isLastRow && bandRowOn && dataRowIdx >= 0
+          ? dataRowIdx % 2 === 0
+            ? band1HStyle
+            : band2HStyle
+          : {};
+      const colBand = !isFirstCol && !isLastCol && bandColOn && cIdx % 2 === 0 ? band1VStyle : {};
+      const resolvedStyle = {
+        ...wholeTblStyle,
+        ...colBand,
+        ...rowBand,
+        ...(isFirstCol ? firstColStyle : {}),
+        ...(isLastCol ? lastColStyle : {}),
+        ...(isLastRow ? lastRowStyle : {}),
+        ...(isFirstRow ? firstRowStyle : {}),
+      };
+
       return {
         colSpan: Math.max(1, tc.intAttr('gridSpan') ?? 1),
         rowSpan: Math.max(1, tc.intAttr('rowSpan') ?? 1),
         hMerge: tc.boolAttr('hMerge', false) || undefined,
         vMerge: tc.boolAttr('vMerge', false) || undefined,
-        fillColor: fill?.kind === 'solid' ? fill.color : undefined,
-        textBody: parseTextBody(tc.child('txBody'), ctx.theme, ctx.rels),
+        fillColor: localFill?.kind === 'solid' ? localFill.color : resolvedStyle.fillColor,
+        textColor: resolvedStyle.textColor,
+        bold: resolvedStyle.bold,
+        textBody: parseTextBody(tc.child('txBody'), ctx.theme, ctx.rels, resolvedStyle.textColor),
         borders: {
           top: parseDrawingStroke(tcPr.child('lnT'), ctx.theme),
           right: parseDrawingStroke(tcPr.child('lnR'), ctx.theme),
@@ -541,6 +614,19 @@ export async function parsePptx(
   const slideWidthPx = emuToPx(sldSz.numAttr('cx') ?? 12192000); // default 16:9 widescreen
   const slideHeightPx = emuToPx(sldSz.numAttr('cy') ?? 6858000);
 
+  const tableStyles = new Map<string, SafeXmlNode>();
+  const tableStylesRel = findRelationshipByType(presRels, 'tableStyles');
+  const tableStylesPath = tableStylesRel
+    ? resolveRelationshipTarget(presPath, tableStylesRel.target)
+    : 'ppt/tableStyles.xml';
+  const tableStylesXml = await pkg.readXml(tableStylesPath);
+  if (tableStylesXml) {
+    for (const styleEl of tableStylesXml.children('tblStyle')) {
+      const id = styleEl.attr('styleId');
+      if (id) tableStyles.set(id, styleEl);
+    }
+  }
+
   const masters = new Map<string, PptxMaster>();
   const layouts = new Map<string, PptxLayout>();
 
@@ -666,6 +752,7 @@ export async function parsePptx(
         basePartPath: slidePath,
         rels: slideRels,
         theme,
+        tableStyles,
         layoutPlaceholders: layout?.placeholders,
         masterPlaceholders: master?.placeholders,
         pathPrefix: `slide/${i}`,
@@ -698,6 +785,7 @@ export async function parsePptx(
     pkg,
     slideWidthPx,
     slideHeightPx,
+    tableStyles,
     masters,
     layouts,
     slides,

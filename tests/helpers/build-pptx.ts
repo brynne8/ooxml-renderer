@@ -278,14 +278,17 @@ export async function buildSamplePptx(options: SamplePptxOptions = {}): Promise<
         <p:xfrm><a:off x="2900000" y="3700000"/><a:ext cx="5300000" cy="1400000"/></p:xfrm>
         <a:graphic><a:graphicData>
           <a:tbl>
+            <a:tblPr firstRow="1" bandRow="1">
+              <a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId>
+            </a:tblPr>
             <a:tblGrid><a:gridCol w="2650000"/><a:gridCol w="2650000"/></a:tblGrid>
             <a:tr h="700000">
-              <a:tc><a:tcPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:tcPr><a:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:rPr b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>Layer</a:t></a:r></a:p></a:txBody></a:tc>
-              <a:tc><a:tcPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:tcPr><a:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:rPr b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>Status</a:t></a:r></a:p></a:txBody></a:tc>
+              <a:tc><a:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>Layer</a:t></a:r></a:p></a:txBody></a:tc>
+              <a:tc><a:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>Status</a:t></a:r></a:p></a:txBody></a:tc>
             </a:tr>
             <a:tr h="700000">
-              <a:tc><a:tcPr><a:solidFill><a:srgbClr val="EFF6FF"/></a:solidFill></a:tcPr><a:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>DrawingML + OMML</a:t></a:r></a:p></a:txBody></a:tc>
-              <a:tc><a:tcPr><a:solidFill><a:srgbClr val="EFF6FF"/></a:solidFill></a:tcPr><a:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>Shared</a:t></a:r></a:p></a:txBody></a:tc>
+              <a:tc><a:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>DrawingML + OMML</a:t></a:r></a:p></a:txBody></a:tc>
+              <a:tc><a:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>Shared</a:t></a:r></a:p></a:txBody></a:tc>
             </a:tr>
           </a:tbl>
         </a:graphicData></a:graphic>

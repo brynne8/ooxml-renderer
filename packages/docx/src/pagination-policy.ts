@@ -107,3 +107,13 @@ export function needsParityBlankPage(
   const actual: PageParity = physicalPageNumber % 2 === 0 ? 'even' : 'odd';
   return actual !== requiredParity;
 }
+
+/**
+ * Only a leading header block with data rows after it is repeated across page splits.
+ * Ported directly from docx-renderer (src/rendering/pagination/model/repeating-table-headers.ts).
+ */
+export function repeatingTableHeaderCount(rows: readonly { isHeader?: boolean }[]): number {
+  let count = 0;
+  while (count < rows.length && rows[count]?.isHeader) count += 1;
+  return count === rows.length ? 0 : count;
+}

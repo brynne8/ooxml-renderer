@@ -2,7 +2,7 @@
  * Normalized PresentationML model built on shared OOXML core, DrawingML, and OMML types.
  */
 
-import type { RelationshipMap, SafeZipPackage } from '@ooxml-renderer/core';
+import type { RelationshipMap, SafeXmlNode, SafeZipPackage } from '@ooxml-renderer/core';
 import type {
   BoxTransform2D,
   DrawingFill,
@@ -100,6 +100,8 @@ export interface PptxTableCell {
   hMerge?: boolean;
   vMerge?: boolean;
   fillColor?: string;
+  textColor?: string;
+  bold?: boolean;
   textBody?: PptxTextBody;
   borders?: {
     top?: DrawingStroke | null;
@@ -177,6 +179,7 @@ export interface PptxPresentation {
   pkg: SafeZipPackage;
   slideWidthPx: number;
   slideHeightPx: number;
+  tableStyles: Map<string, SafeXmlNode>;
   masters: Map<string, PptxMaster>;
   layouts: Map<string, PptxLayout>;
   slides: PptxSlide[];
