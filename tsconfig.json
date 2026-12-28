@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "paths": {
+      "@ooxml-renderer/core": ["./packages/ooxml-core/src/index.ts"],
+      "@ooxml-renderer/drawingml": ["./packages/drawingml/src/index.ts"],
+      "@ooxml-renderer/omml": ["./packages/omml/src/index.ts"],
+      "@ooxml-renderer/viewer-kit": ["./packages/viewer-kit/src/index.ts"],
+      "@ooxml-renderer/docx": ["./packages/docx/src/index.ts"],
+      "@ooxml-renderer/pptx": ["./packages/pptx/src/index.ts"]
+    }
+  },
+  "include": ["packages/*/src/**/*.ts", "tests/**/*.ts", "playwright.config.ts"]
+}
