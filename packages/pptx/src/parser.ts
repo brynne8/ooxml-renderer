@@ -27,6 +27,7 @@ import {
   parseOuterShadow,
   parsePresetAdjustments,
   parseTextBodyProps,
+  parseTextPercentage,
   parseTransform2D,
   resolveDrawingColor,
   resolveDrawingColorCss,
@@ -147,8 +148,9 @@ function parseTextBody(
   const bodyPr = txBody.child('bodyPr');
   const props = parseTextBodyProps(bodyPr);
   const normAutofit = bodyPr.child('normAutofit');
-  const fontScaleRaw = normAutofit.exists ? normAutofit.numAttr('fontScale') : undefined;
-  const fontScale = fontScaleRaw !== undefined && fontScaleRaw > 0 ? pctToDecimal(fontScaleRaw) : undefined;
+  const fontScale = normAutofit.exists
+    ? parseTextPercentage(normAutofit.attr('fontScale'))
+    : undefined;
   const paragraphs: PptxTextParagraph[] = [];
 
   let autoNumSeq = 0;

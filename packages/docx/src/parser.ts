@@ -252,6 +252,13 @@ function parseParagraphProps(node: SafeXmlNode, theme: DrawingTheme): DocxParagr
   const outlineLvl = node.child('outlineLvl').intAttr('w:val');
   if (outlineLvl !== undefined) style.outlineLevel = outlineLvl;
 
+  const tabs = node.child('tabs');
+  if (tabs.exists) {
+    if (tabs.children('tab').some((t) => t.attr('w:leader') === 'dot')) {
+      style.hasDotLeaderTab = true;
+    }
+  }
+
   const numPr = node.child('numPr');
   if (numPr.exists) {
     const numId = numPr.child('numId').attr('w:val');
@@ -330,6 +337,7 @@ function parseStyles(root: SafeXmlNode | null, theme: DrawingTheme): {
       type,
       name: el.child('name').attr('w:val'),
       basedOn: el.child('basedOn').attr('w:val'),
+      isDefault: el.boolAttr('w:default', false) || undefined,
       pPr: parseParagraphProps(el.child('pPr'), theme),
       rPr: parseRunProps(el.child('rPr'), theme),
       tblBorders,
@@ -347,9 +355,19 @@ function resolveStyleChain(
   basePPr: DocxParagraphStyle,
   baseRPr: DocxRunStyle,
 ): { pPr: DocxParagraphStyle; rPr: DocxRunStyle } {
+  // Paragraphs without an explicit w:pStyle inherit from the default paragraph style (e.g. Normal).
+  let startId = styleId;
+  if (!startId) {
+    for (const def of styles.values()) {
+      if (def.type === 'paragraph' && def.isDefault) {
+        startId = def.id;
+        break;
+      }
+    }
+  }
   const chain: DocxStyleDef[] = [];
   const seen = new Set<string>();
-  let cur = styleId;
+  let cur = startId;
   while (cur && !seen.has(cur)) {
     seen.add(cur);
     const def = styles.get(cur);
@@ -628,8 +646,9 @@ function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): Do
   const styleId = pPrNode.child('pStyle').attr('w:val');
   const inherited = resolveStyleChain(styleId, ctx.styles, ctx.defaultPPr, ctx.defaultRPr);
   const localPPr = parseParagraphProps(pPrNode, ctx.theme);
+  const markRPr = parseRunProps(pPrNode.child('rPr'), ctx.theme);
   const pPr: DocxParagraphStyle = { ...inherited.pPr, ...localPPr };
-  const rPr: DocxRunStyle = { ...inherited.rPr };
+  const rPr: DocxRunStyle = { ...inherited.rPr, ...markRPr };
   const inlines: DocxInline[] = [];
 
   let fieldPhase: 'none' | 'instr' | 'result' = 'none';

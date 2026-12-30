@@ -18,6 +18,18 @@ export interface TextBodyProps {
 const DEFAULT_H_INSET = 91440;
 const DEFAULT_V_INSET = 45720;
 
+/**
+ * OOXML percentages accept integer thousandths of a percent (e.g. 80000) and percent strings (e.g. "80%").
+ * Adopted from aiden0z/pptx-renderer (src/renderer/TextBodyProperties.ts).
+ */
+export function parseTextPercentage(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === '') return undefined;
+  const trimmed = value.trim();
+  const percent = trimmed.endsWith('%');
+  const number = Number(percent ? trimmed.slice(0, -1) : trimmed);
+  return Number.isFinite(number) ? number / (percent ? 100 : 100000) : undefined;
+}
+
 export function parseTextBodyProps(bodyPr: SafeXmlNode): TextBodyProps {
   const wrapAttr = bodyPr.attr('wrap');
   const anchorAttr = bodyPr.attr('anchor');

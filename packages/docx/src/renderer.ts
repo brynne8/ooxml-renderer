@@ -120,6 +120,7 @@ function renderInlineSync(
   asyncTasks: Promise<void>[],
   options: DocxRenderOptions,
   pageNumber = 1,
+  dotLeaderTab = false,
 ): Node {
   switch (item.kind) {
     case 'text': {
@@ -162,6 +163,15 @@ function renderInlineSync(
     }
     case 'tab': {
       const span = document.createElement('span');
+      if (dotLeaderTab) {
+        span.className = 'ooxml-docx-tab-leader';
+        span.style.display = 'inline-block';
+        span.style.flex = '1 1 auto';
+        span.style.borderBottom = '1px dotted currentColor';
+        span.style.margin = '0 4px 0.25em 4px';
+        span.style.minWidth = '16px';
+        return span;
+      }
       span.textContent = '\t';
       span.style.whiteSpace = 'pre';
       return span;
@@ -175,12 +185,17 @@ function renderInlineSync(
         // Internal TOC / bookmark links inherit document text color without blue underline.
         a.style.color = 'inherit';
         a.style.textDecoration = 'none';
+        if (dotLeaderTab) {
+          a.style.display = 'flex';
+          a.style.alignItems = 'baseline';
+          a.style.width = '100%';
+        }
       } else {
         a.rel = 'noopener noreferrer';
         a.target = '_blank';
       }
       for (const child of item.children) {
-        a.appendChild(renderInlineSync(child, mediaCache, asyncTasks, options, pageNumber));
+        a.appendChild(renderInlineSync(child, mediaCache, asyncTasks, options, pageNumber, dotLeaderTab));
       }
       return a;
     }
@@ -281,16 +296,23 @@ function renderParagraph(
     el.style.position = 'relative';
   }
   if (p.pPr.alignment) el.style.textAlign = p.pPr.alignment;
-  if (p.pPr.spaceBeforePt !== undefined) el.style.marginTop = `${p.pPr.spaceBeforePt}pt`;
-  if (p.pPr.spaceAfterPt !== undefined) el.style.marginBottom = `${p.pPr.spaceAfterPt}pt`;
+  if (p.pPr.spaceBeforePt !== undefined) el.style.paddingTop = `${p.pPr.spaceBeforePt}pt`;
+  if (p.pPr.spaceAfterPt !== undefined) el.style.paddingBottom = `${p.pPr.spaceAfterPt}pt`;
   if (p.pPr.beforeAutospacing || p.pPr.afterAutospacing) {
     const auto = computeAutoParagraphMarginsPt({
       beforeAutospacing: p.pPr.beforeAutospacing,
       afterAutospacing: p.pPr.afterAutospacing,
       fontSizePt: p.rPr.fontSizePt,
     });
-    if (auto.marginTopPt !== undefined) el.style.marginTop = `${auto.marginTopPt}pt`;
-    if (auto.marginBottomPt !== undefined) el.style.marginBottom = `${auto.marginBottomPt}pt`;
+    // Word's HTML-style auto spacing uses collapsible margins, replacing explicit padding.
+    if (auto.marginTopPt !== undefined) {
+      el.style.paddingTop = '';
+      el.style.marginTop = `${auto.marginTopPt}pt`;
+    }
+    if (auto.marginBottomPt !== undefined) {
+      el.style.paddingBottom = '';
+      el.style.marginBottom = `${auto.marginBottomPt}pt`;
+    }
   }
   const pText = collectInlineText(p.inlines);
   if (p.pPr.lineHeight !== undefined) {
@@ -374,7 +396,13 @@ function renderParagraph(
   }
 
   for (const inline of p.inlines) {
-    el.appendChild(renderInlineSync(inline, mediaCache, asyncTasks, options, pageNumber));
+    el.appendChild(
+      renderInlineSync(inline, mediaCache, asyncTasks, options, pageNumber, Boolean(p.pPr.hasDotLeaderTab)),
+    );
+  }
+  if (p.pPr.hasDotLeaderTab && !p.inlines.some((it) => it.kind === 'hyperlink')) {
+    el.style.display = 'flex';
+    el.style.alignItems = 'baseline';
   }
   if (p.inlines.length === 0 && !p.listMarker) {
     el.innerHTML = '&nbsp;';

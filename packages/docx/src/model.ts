@@ -73,6 +73,7 @@ export interface DocxParagraphStyle {
   outlineLevel?: number;
   numId?: string;
   ilvl?: number;
+  hasDotLeaderTab?: boolean;
 }
 
 export interface DocxTableBorders {
@@ -95,6 +96,7 @@ export interface DocxStyleDef {
   type: 'paragraph' | 'character' | 'table' | 'numbering';
   name?: string;
   basedOn?: string;
+  isDefault?: boolean;
   pPr?: DocxParagraphStyle;
   rPr?: DocxRunStyle;
   tblBorders?: DocxTableBorders;
