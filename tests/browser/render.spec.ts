@@ -85,3 +85,22 @@ test('renders real numbering.docx, section-break.docx, and footnote.docx in WebK
   expect(Number(fn.footnoteCount)).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
+
+test('renders real PowerPoint complex.pptx (OpenTelemetry) in WebKit', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+
+  await page.goto('/tests/browser/harness.html');
+  const res = await page.evaluate(() =>
+    (window as unknown as { ooxmlHarness: { renderPptxUrl(url: string): Promise<Record<string, unknown>> } }).ooxmlHarness.renderPptxUrl('/tests/fixtures/real-pptx/complex.pptx'),
+  );
+  expect(res.format).toBe('pptx');
+  expect(Number(res.surfaceCount)).toBe(2);
+  expect(Number(res.svgPathCount)).toBeGreaterThanOrEqual(80);
+  expect(Number(res.imgCount)).toBe(2);
+
+  const text = await page.locator('.ooxml-pptx-slide').first().textContent();
+  expect(text).toContain('OpenTelemetry');
+  expect(text).toContain('Otel Collector');
+  expect(errors).toEqual([]);
+});

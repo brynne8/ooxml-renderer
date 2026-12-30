@@ -61,6 +61,8 @@ export interface PptxTextParagraph {
 export interface PptxTextBody {
   props: TextBodyProps;
   fontScale?: number; // 0..1 from a:normAutofit@fontScale
+  /** Inherited level-1 default run style from placeholder lstStyle (for layout/master matching). */
+  placeholderRunStyle?: PptxRunStyle;
   paragraphs: PptxTextParagraph[];
 }
 
@@ -151,6 +153,8 @@ export interface PptxMaster {
   background: PptxBackground | null;
   nodes: PptxNode[];
   placeholders: PptxShapeNode[];
+  titleStyle?: PptxRunStyle;
+  bodyStyle?: PptxRunStyle;
 }
 
 export interface PptxLayout {

@@ -26,6 +26,12 @@ declare global {
         overlayConnected: boolean;
         hiddenAbsent: boolean;
       }>;
+      renderPptxUrl(url: string): Promise<{
+        format: string;
+        surfaceCount: number;
+        svgPathCount: number;
+        imgCount: number;
+      }>;
     };
   }
 }
@@ -74,6 +80,23 @@ window.ooxmlHarness = {
       hasRomanAutoNum: Boolean(container.textContent?.includes('I.') && container.textContent?.includes('II.')),
       overlayConnected,
       hiddenAbsent: !container.textContent?.includes('SECRET_HIDDEN_SHAPE'),
+    };
+  },
+
+  async renderPptxUrl(url: string) {
+    const resp = await fetch(url);
+    const buf = await resp.arrayBuffer();
+    const container = document.getElementById('root')!;
+    const result = await renderPptx(buf, container, { externalMedia: 'block' });
+    document.querySelectorAll<HTMLElement>('.ooxml-overlay-layer').forEach((el) => {
+      el.style.display = 'none';
+      el.innerHTML = '';
+    });
+    return {
+      format: result.format,
+      surfaceCount: result.surfaces.length,
+      svgPathCount: container.querySelectorAll('svg path').length,
+      imgCount: container.querySelectorAll('img').length,
     };
   },
 };

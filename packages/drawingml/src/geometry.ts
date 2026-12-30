@@ -228,6 +228,20 @@ export function presetGeometryToSvgPaths(
       return [
         `M${fmt(w / 2)},${fmt(h * 0.28)} C${fmt(w * 0.5)},${fmt(h * 0.05)} ${fmt(w * 0.1)},${fmt(h * 0.02)} ${fmt(w * 0.1)},${fmt(h * 0.35)} C${fmt(w * 0.1)},${fmt(h * 0.62)} ${fmt(w * 0.5)},${fmt(h * 0.92)} ${fmt(w / 2)},${fmt(h)} C${fmt(w / 2)},${fmt(h * 0.92)} ${fmt(w * 0.9)},${fmt(h * 0.62)} ${fmt(w * 0.9)},${fmt(h * 0.35)} C${fmt(w * 0.9)},${fmt(h * 0.02)} ${fmt(w * 0.5)},${fmt(h * 0.05)} ${fmt(w / 2)},${fmt(h * 0.28)} Z`,
       ];
+    case 'curvedConnector3': {
+      const adj1 = (adjustments.adj1 ?? 50000) / 100000;
+      const mx = w * adj1;
+      return [`M0,0 C${fmt(mx)},0 ${fmt(mx)},${fmt(h)} ${fmt(w)},${fmt(h)}`];
+    }
+    case 'curvedConnector2':
+      return [`M0,0 Q${fmt(w)},0 ${fmt(w)},${fmt(h)}`];
+    case 'bentConnector3': {
+      const adj1 = (adjustments.adj1 ?? 50000) / 100000;
+      const mx = w * adj1;
+      return [`M0,0 H${fmt(mx)} V${fmt(h)} H${fmt(w)}`];
+    }
+    case 'bentConnector2':
+      return [`M0,0 H${fmt(w)} V${fmt(h)}`];
     case 'line':
     case 'straightConnector1':
       return [`M0,0 L${fmt(w)},${fmt(h)}`];

@@ -188,7 +188,13 @@ export function renderDrawingShapeSvg(options: RenderShapeSvgOptions): SVGSVGEle
     );
   }
 
-  const isLine = options.preset === 'line' || options.preset === 'straightConnector1';
+  const isLine =
+    options.preset === 'line' ||
+    options.preset === 'straightConnector1' ||
+    options.preset === 'curvedConnector2' ||
+    options.preset === 'curvedConnector3' ||
+    options.preset === 'bentConnector2' ||
+    options.preset === 'bentConnector3';
   const compound = isCompoundPreset(options.preset);
 
   // Prefer the compiled ECMA-376 preset geometry runtime (28 flowcharts + donut)

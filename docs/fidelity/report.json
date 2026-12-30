@@ -1,0 +1,43 @@
+{
+  "engine": "Playwright WebKit",
+  "threshold": 0.15,
+  "docx": {
+    "fixture": "a.docx",
+    "renderedPages": 5,
+    "referencePages": 5,
+    "pages": [
+      {
+        "page": 1,
+        "scorePct": 99.52
+      },
+      {
+        "page": 2,
+        "scorePct": 75.3
+      },
+      {
+        "page": 3,
+        "scorePct": 99.72
+      },
+      {
+        "page": 4,
+        "scorePct": 97.6
+      },
+      {
+        "page": 5,
+        "scorePct": 90
+      }
+    ],
+    "averagePct": 92.43
+  },
+  "pptx": {
+    "fixture": "complex.pptx",
+    "slide": 1,
+    "scorePct": 78.02,
+    "info": {
+      "format": "pptx",
+      "surfaceCount": 2,
+      "svgPathCount": 94,
+      "imgCount": 2
+    }
+  }
+}

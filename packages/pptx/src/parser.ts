@@ -143,10 +143,39 @@ function parseTextBody(
   theme: DrawingTheme,
   rels: RelationshipMap,
   defaultFontColor?: string,
+  placeholderStyle?: PptxRunStyle,
+  inheritedBodyProps?: {
+    wrap: 'square' | 'none';
+    anchor: 't' | 'ctr' | 'b';
+    insetLeftPx: number;
+    insetTopPx: number;
+    insetRightPx: number;
+    insetBottomPx: number;
+    vertical?: string;
+  },
 ): PptxTextBody | undefined {
   if (!txBody.exists) return undefined;
   const bodyPr = txBody.child('bodyPr');
-  const props = parseTextBodyProps(bodyPr);
+  const localProps = parseTextBodyProps(bodyPr);
+  const props = inheritedBodyProps
+    ? {
+        wrap: bodyPr.attr('wrap') !== undefined ? localProps.wrap : inheritedBodyProps.wrap,
+        anchor: bodyPr.attr('anchor') !== undefined ? localProps.anchor : inheritedBodyProps.anchor,
+        insetLeftPx: bodyPr.attr('lIns') !== undefined ? localProps.insetLeftPx : inheritedBodyProps.insetLeftPx,
+        insetTopPx: bodyPr.attr('tIns') !== undefined ? localProps.insetTopPx : inheritedBodyProps.insetTopPx,
+        insetRightPx: bodyPr.attr('rIns') !== undefined ? localProps.insetRightPx : inheritedBodyProps.insetRightPx,
+        insetBottomPx: bodyPr.attr('bIns') !== undefined ? localProps.insetBottomPx : inheritedBodyProps.insetBottomPx,
+        vertical: bodyPr.attr('vert') ?? inheritedBodyProps.vertical,
+      }
+    : localProps;
+  const lstStyleDefRPr = txBody.path('lstStyle', 'lvl1pPr', 'defRPr');
+  const placeholderRunStyle = lstStyleDefRPr.exists
+    ? parseRunStyle(lstStyleDefRPr, theme, rels)
+    : undefined;
+  const mergedPhStyle: PptxRunStyle | undefined =
+    placeholderStyle || placeholderRunStyle
+      ? { ...(placeholderStyle ?? {}), ...(placeholderRunStyle ?? {}) }
+      : undefined;
   const normAutofit = bodyPr.child('normAutofit');
   const fontScale = normAutofit.exists
     ? parseTextPercentage(normAutofit.attr('fontScale'))
@@ -177,7 +206,10 @@ function parseTextBody(
       autoNumSeq = 0;
     }
 
-    const defRPrStyle = parseRunStyle(pPr.child('defRPr'), theme, rels);
+    const defRPrStyle: PptxRunStyle = {
+      ...(mergedPhStyle ?? {}),
+      ...parseRunStyle(pPr.child('defRPr'), theme, rels),
+    };
     if (!defRPrStyle.color && defaultFontColor) {
       defRPrStyle.color = defaultFontColor;
     }
@@ -223,7 +255,7 @@ function parseTextBody(
     });
   }
 
-  return { props, fontScale, paragraphs };
+  return { props, fontScale, placeholderRunStyle, paragraphs };
 }
 
 function parseBackground(
@@ -257,6 +289,9 @@ interface NodeParseContext {
   tableStyles?: ReadonlyMap<string, SafeXmlNode>;
   layoutPlaceholders?: readonly PptxShapeNode[];
   masterPlaceholders?: readonly PptxShapeNode[];
+  masterTitleStyle?: PptxRunStyle;
+  masterBodyStyle?: PptxRunStyle;
+  defaultTextStyle?: PptxRunStyle;
   pathPrefix: string;
 }
 
@@ -296,13 +331,20 @@ function parseShapeNode(node: SafeXmlNode, index: number, ctx: NodeParseContext)
     ? customGeometryToSvgPaths(custGeom, transform.width, transform.height)
     : undefined;
 
+  const lnNode = spPr.child('ln');
+  const hasExplicitNoLine = lnNode.exists && lnNode.child('noFill').exists;
+  const hasExplicitNoFill = spPr.child('noFill').exists;
+  const isConnector =
+    node.localName === 'cxnSp' ||
+    (spPr.child('prstGeom').attr('prst') ?? '').includes('Connector');
+
   const pStyle = node.child('style');
   let styleFill: DrawingFill | null = null;
   let styleStroke: DrawingStroke | null = null;
   let styleFontColor: string | undefined;
   if (pStyle.exists) {
     const fillRef = pStyle.child('fillRef');
-    if (fillRef.exists && (fillRef.intAttr('idx') ?? 0) > 0) {
+    if (!isConnector && fillRef.exists && (fillRef.intAttr('idx') ?? 0) > 0) {
       const c = resolveDrawingColor(fillRef, ctx.theme);
       if (c) {
         const hex = resolveDrawingColorCss(fillRef, ctx.theme);
@@ -312,7 +354,7 @@ function parseShapeNode(node: SafeXmlNode, index: number, ctx: NodeParseContext)
     const lnRef = pStyle.child('lnRef');
     if (lnRef.exists && (lnRef.intAttr('idx') ?? 0) > 0) {
       const hex = resolveDrawingColorCss(lnRef, ctx.theme);
-      if (hex) styleStroke = { widthPx: 1.5, color: hex };
+      if (hex) styleStroke = { widthPx: 1, color: hex };
     }
     const fontRef = pStyle.child('fontRef');
     if (fontRef.exists) {
@@ -321,13 +363,44 @@ function parseShapeNode(node: SafeXmlNode, index: number, ctx: NodeParseContext)
   }
 
   const localFill = parseDrawingFill(spPr, ctx.theme);
-  const fill = localFill ?? layoutMatch?.fill ?? masterMatch?.fill ?? styleFill ?? null;
+  const fill = isConnector
+    ? { kind: 'none' as const }
+    : hasExplicitNoFill
+      ? { kind: 'none' as const }
+      : (localFill ?? layoutMatch?.fill ?? masterMatch?.fill ?? styleFill ?? null);
 
-  const localStroke = parseDrawingStroke(spPr.child('ln'), ctx.theme);
-  const stroke = localStroke ?? layoutMatch?.stroke ?? masterMatch?.stroke ?? styleStroke ?? null;
+  const localStroke = parseDrawingStroke(lnNode, ctx.theme);
+  // Explicit <a:ln><a:noFill/></a:ln> cancels inherited/theme lnRef strokes.
+  const stroke = hasExplicitNoLine
+    ? null
+    : (localStroke ?? layoutMatch?.stroke ?? masterMatch?.stroke ?? styleStroke ?? null);
+
+  const phType = placeholder?.type;
+  const isTitle = phType === 'title' || phType === 'ctrTitle';
+  const baseMasterStyle = isTitle
+    ? ctx.masterTitleStyle
+    : phType
+      ? ctx.masterBodyStyle
+      : ctx.defaultTextStyle;
+  const inheritedRunStyle: PptxRunStyle | undefined =
+    baseMasterStyle || masterMatch?.textBody?.placeholderRunStyle || layoutMatch?.textBody?.placeholderRunStyle
+      ? {
+          ...(baseMasterStyle ?? {}),
+          ...(masterMatch?.textBody?.placeholderRunStyle ?? {}),
+          ...(layoutMatch?.textBody?.placeholderRunStyle ?? {}),
+        }
+      : undefined;
+  const inheritedBodyProps = layoutMatch?.textBody?.props ?? masterMatch?.textBody?.props;
 
   const shadow = parseOuterShadow(spPr.child('effectLst'), ctx.theme);
-  const textBody = parseTextBody(node.child('txBody'), ctx.theme, ctx.rels, styleFontColor);
+  const textBody = parseTextBody(
+    node.child('txBody'),
+    ctx.theme,
+    ctx.rels,
+    styleFontColor,
+    inheritedRunStyle,
+    inheritedBodyProps,
+  );
 
   return {
     kind: 'shape',
@@ -657,10 +730,18 @@ export async function parsePptx(
 
     const cSld = xml.child('cSld');
     const background = parseBackground(cSld, theme, masterPath, rels);
+    const txStyles = xml.child('txStyles');
+    const titleDefRPr = txStyles.path('titleStyle', 'lvl1pPr', 'defRPr');
+    const bodyDefRPr = txStyles.path('bodyStyle', 'lvl1pPr', 'defRPr');
+    const titleStyle = titleDefRPr.exists ? parseRunStyle(titleDefRPr, theme, rels) : undefined;
+    const bodyStyle = bodyDefRPr.exists ? parseRunStyle(bodyDefRPr, theme, rels) : undefined;
+
     const allNodes = parseSpTreeNodes(cSld.child('spTree'), {
       basePartPath: masterPath,
       rels,
       theme,
+      masterTitleStyle: titleStyle,
+      masterBodyStyle: bodyStyle,
       pathPrefix: `master(${masterPath})`,
     });
     const { nonPlaceholders, placeholders } = splitPlaceholders(allNodes);
@@ -671,6 +752,8 @@ export async function parsePptx(
       background,
       nodes: nonPlaceholders,
       placeholders,
+      titleStyle,
+      bodyStyle,
     };
     masters.set(masterPath, master);
     return master;
@@ -757,6 +840,8 @@ export async function parsePptx(
         tableStyles,
         layoutPlaceholders: layout?.placeholders,
         masterPlaceholders: master?.placeholders,
+        masterTitleStyle: master?.titleStyle,
+        masterBodyStyle: master?.bodyStyle,
         pathPrefix: `slide/${i}`,
       });
       slide.showMasterSp = showMasterSp;

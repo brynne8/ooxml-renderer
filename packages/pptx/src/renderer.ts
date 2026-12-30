@@ -122,11 +122,20 @@ export async function buildPptxTextIndex(presentation: PptxPresentation): Promis
   return entries;
 }
 
-function renderTextBody(tb: PptxTextBody, container: HTMLElement): void {
+function renderTextBody(tb: PptxTextBody, container: HTMLElement, boxHeightPx?: number): void {
   container.style.display = 'flex';
   container.style.flexDirection = 'column';
   container.style.boxSizing = 'border-box';
-  container.style.padding = `${tb.props.insetTopPx}px ${tb.props.insetRightPx}px ${tb.props.insetBottomPx}px ${tb.props.insetLeftPx}px`;
+  // PowerPoint keeps anchor="ctr" text vertically centered even when authored tIns+bIns
+  // exceeds the shape's physical height (common in compact diagram pills).
+  const vInsetTooTall =
+    tb.props.anchor === 'ctr' &&
+    boxHeightPx !== undefined &&
+    boxHeightPx > 0 &&
+    tb.props.insetTopPx + tb.props.insetBottomPx >= boxHeightPx * 0.7;
+  const padTop = vInsetTooTall ? 0 : tb.props.insetTopPx;
+  const padBottom = vInsetTooTall ? 0 : tb.props.insetBottomPx;
+  container.style.padding = `${padTop}px ${tb.props.insetRightPx}px ${padBottom}px ${tb.props.insetLeftPx}px`;
   container.style.justifyContent =
     tb.props.anchor === 'ctr' ? 'center' : tb.props.anchor === 'b' ? 'flex-end' : 'flex-start';
   container.style.whiteSpace = tb.props.wrap === 'none' ? 'nowrap' : 'pre-wrap';
@@ -225,7 +234,7 @@ function createShapeElement(node: PptxShapeNode): HTMLElement {
     } else {
       textLayer.style.inset = '0';
     }
-    renderTextBody(node.textBody, textLayer);
+    renderTextBody(node.textBody, textLayer, textRect?.h ?? node.transform.height);
     wrap.appendChild(textLayer);
   }
 
