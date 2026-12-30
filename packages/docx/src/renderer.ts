@@ -206,7 +206,7 @@ function renderInlineSync(
       img.style.objectFit = 'contain';
       img.style.verticalAlign = 'bottom';
       if (item.alt) img.alt = item.alt;
-      if (item.floating && item.wrapMode === 'square') {
+      if (item.floating && (item.wrapMode === 'square' || item.wrapMode === 'tight')) {
         img.style.float = (item.posXPx ?? 0) > 150 ? 'right' : 'left';
         img.style.margin = (item.posXPx ?? 0) > 150 ? '0 0 8px 12px' : '0 12px 8px 0';
       } else if (item.floating && (item.posXPx !== undefined || item.posYPx !== undefined)) {
@@ -214,6 +214,7 @@ function renderInlineSync(
         img.style.left = `${item.posXPx ?? 0}px`;
         img.style.top = `${item.posYPx ?? 0}px`;
         img.style.zIndex = item.behindDoc ? '0' : '2';
+        img.style.pointerEvents = 'none';
       }
       if (item.externalUrl) {
         const allowed = mediaCache.resolveExternal(item.externalUrl, {
@@ -289,7 +290,10 @@ function renderParagraph(
   if (
     p.inlines.some(
       (it) =>
-        (it.kind === 'image' && it.floating && !it.wrapMode) ||
+        (it.kind === 'image' &&
+          it.floating &&
+          it.wrapMode !== 'square' &&
+          it.wrapMode !== 'tight') ||
         (it.kind === 'shape' && it.floating),
     )
   ) {

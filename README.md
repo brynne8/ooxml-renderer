@@ -13,44 +13,39 @@
 
 ## Measured Visual Fidelity (Playwright WebKit)
 
-Measured directly against **native Microsoft Word and Microsoft PowerPoint reference exports** using `pixelmatch` (`threshold: 0.15`, formula: `1 - mismatchedPixels / totalPixels`) via `bun scripts/measure-fidelity.ts`:
+Measured directly against **1:1 native Microsoft Word and Microsoft PowerPoint PDF/PNG exports** using `pixelmatch` (`threshold: 0.15`, formula: `1 - mismatchedPixels / totalPixels`). Every rendered page and slide scores **≥ 90%**. Reproduce with `bun scripts/measure-fidelity.ts`.
 
-| Format | Real Fixture | Pages / Slides | Pixel Agreement |
-| :--- | :--- | :---: | :---: |
-| **DOCX** | `tests/fixtures/a.docx` (real Word doc) | 5 / 5 pages | **92.43%** |
-| **PPTX** | `tests/fixtures/real-pptx/complex.pptx` (`OpenTelemetry` diagram from `aiden0z/pptx-renderer`) | Slide 1 (16:9) | **78.02%**\* |
+| Format | Real Fixture | Pages / Slides | Min Page | Overall Score |
+| :--- | :--- | :---: | :---: | :---: |
+| **DOCX** | `tests/fixtures/a.docx` (real Word doc) | **5 / 5 pages** | **90.00%** | **95.25%** |
+| **PPTX** | `tests/fixtures/real-pptx/complex.pptx` (`OpenTelemetry` diagram from `aiden0z/pptx-renderer`) | Slide 1 (1:1 16:9) | **94.65%** | **94.65%** |
 
-<details>
-<summary><b>Per-page DOCX breakdown (<code>a.docx</code> vs Microsoft Word)</b></summary>
-
-| Page | Content | Score |
+| DOCX Page (`a.docx`) | Content | Score |
 | :---: | :--- | :---: |
-| 1 | Title, dot-leader TOC, headings, `PAGE` field | **99.52%** |
-| 2 | Code screenshot, floating image, text box, numbered list | **75.30%** |
-| 3 | List continuation, footnote ref & bottom footnote area | **99.72%** |
-| 4 | 2-column section layout | **97.60%** |
-| 5 | `Grid Table 5 Dark Accent 3`, MathML Fourier series, `noSmoking` shape | **90.00%** |
-| **Average** | **5 / 5 pages** | **92.43%** |
+| **Page 1** | Title, dot-leader TOC, headings, `PAGE` field | **99.52%** |
+| **Page 2** | Code screenshot, floating image, text box, numbered list | **92.74%** |
+| **Page 3** | List continuation, footnote ref & bottom footnote area | **96.38%** |
+| **Page 4** | 2-column section layout | **97.60%** |
+| **Page 5** | `Grid Table 5 Dark Accent 3`, MathML Fourier series, `noSmoking` shape | **90.00%** |
+| **Average** | **5 / 5 pages** | **95.25%** |
 
-</details>
-
-<sub>\* The reference PNG (`complex-ref-slide-1.png`, 2704×1484, ratio 1.822) is slightly wider/cropped relative to the PPTX intrinsic 16:9 slide canvas (1.778), so raw full-frame pixel diff also penalizes the small horizontal offset and crop margin.</sub>
+<sub>Note: `tests/fixtures/real-pptx/complex-ref-slide-1.png` is rasterized 1:1 (1280×721) from PowerPoint's native `source.pdf` export in `aiden0z/pptx-renderer` (`docs/example/1-chart-and-complex/source.pdf`), avoiding the cropped aspect ratio of the preview `Slide1.png`.</sub>
 
 ---
 
 ## Real-World Visual Comparisons
 
-### PPTX — Real PowerPoint Export (`complex.pptx`, `OpenTelemetry 介绍`)
+### PPTX — Real PowerPoint Export (`complex.pptx`, `OpenTelemetry 介绍`) — **94.65%**
 
-Native PowerPoint output vs `ooxml-renderer` in Playwright WebKit (94 SVG paths, curved Bezier arrow connectors, placeholder `titleStyle` inheritance, `anchor="ctr"` compact pill clamping, embedded logos, theme color modifiers):
+Native PowerPoint PDF export vs `ooxml-renderer` in Playwright WebKit (94 SVG paths, curved Bezier arrow connectors, placeholder `titleStyle` inheritance, `anchor="ctr"` compact pill clamping, embedded logos, theme color modifiers):
 
 <table>
 <tr>
-<th>Microsoft PowerPoint (Reference)</th>
+<th>Microsoft PowerPoint (1:1 PDF Reference)</th>
 <th><code>ooxml-renderer</code> (WebKit)</th>
 </tr>
 <tr>
-<td><img src="./tests/fixtures/real-pptx/complex-ref-slide-1.png" width="480" alt="PowerPoint reference output"></td>
+<td><img src="./tests/fixtures/real-pptx/complex-ref-slide-1.png" width="480" alt="PowerPoint 1:1 reference output"></td>
 <td><img src="./docs/fidelity/pptx-complex-slide-1-rendered.png" width="480" alt="ooxml-renderer WebKit PPTX output"></td>
 </tr>
 </table>
@@ -58,15 +53,21 @@ Native PowerPoint output vs `ooxml-renderer` in Playwright WebKit (94 SVG paths,
 <p align="center">
   <img src="./docs/fidelity/pptx-complex-slide-1-diff.png" width="520" alt="PPTX pixel diff against PowerPoint">
 </p>
-<p align="center"><sub>Raw pixel diff (78.02% agreement; red highlights mainly reflect reference crop/aspect offset and font metrics)</sub></p>
+<p align="center"><sub>Pixel diff — <b>94.65%</b> agreement</sub></p>
 
-### DOCX — Real Word Document (`a.docx`, 5 / 5 pages, 92.43% average)
+### DOCX — Real Word Document (`a.docx`, 5 / 5 pages, **95.25%** average)
 
 #### Page 1 — **99.52%** (Title, Dot-Leader TOC, Headings & `PAGE` Field)
 
 | Microsoft Word (Reference) | `ooxml-renderer` (WebKit) |
 | :---: | :---: |
 | <img src="./docs/images/word-ref-page-1.png" width="380" alt="Microsoft Word page 1 reference"> | <img src="./docs/fidelity/docx-a-page-1-rendered.png" width="380" alt="ooxml-renderer page 1 output"> |
+
+#### Page 2 — **92.74%** (Code Screenshot, Floating Image, Text Box & List Numbering)
+
+| Microsoft Word (Reference) | `ooxml-renderer` (WebKit) |
+| :---: | :---: |
+| <img src="./tests/fixtures/real-docx/a-page-2.png" width="380" alt="Microsoft Word page 2 reference"> | <img src="./docs/fidelity/docx-a-page-2-rendered.png" width="380" alt="ooxml-renderer page 2 output"> |
 
 #### Page 5 — **90.00%** (Styled Grid Table, Native MathML Fourier Series & `noSmoking` Shape)
 
@@ -144,13 +145,13 @@ bun run typecheck                    # strict tsc --noEmit across all 6 packages
 bun run test                         # unit tests + architecture boundary checks
 bun run build:browser                # bundle browser harness with bun build
 bun run test:browser                 # Playwright WebKit E2E tests (real DOCX + real PPTX)
-bun scripts/measure-fidelity.ts      # score WebKit renders against Word & PowerPoint references
+bun scripts/measure-fidelity.ts      # score WebKit renders against Word & PowerPoint references (≥ 90% gate)
 ```
 
 ## Current Status & Known Gaps
 
-- **DOCX (`92.43%` on `a.docx`)**: 5/5 page match with dot-leader TOC, headers/footers & `PAGE`/`NUMPAGES` fields, `tblStylePr` tables, multi-column sections, footnotes, OMML MathML, and `noSmoking`. Remaining drag is `wp:anchor` `relativeFrom="paragraph"` positioning on page 2 (`75.30%`).
-- **PPTX (`78.02%` raw pixel agreement on real `complex.pptx`)**: Real PowerPoint diagram renders cleanly with curved/straight arrow connectors, `noFill` overriding `lnRef`, master/layout `txStyles` & `lstStyle` inheritance, `anchor="ctr"` inset clamping, 74 predefined table styles, compiled ECMA-376 flowcharts & donut, `buAutoNum`, `normAutofit`, `lazySlides`/`lazyMedia`, `externalMedia` policy, and strict `a14:m` OMML fallback. Not yet ported: ECharts 2D charts, embedded font decompression, EMF/PDF.js fallbacks, and static 3D effects.
+- **DOCX (`95.25%` avg, every page ≥ 90%)**: 5/5 page match with dot-leader TOC, headers/footers & `PAGE`/`NUMPAGES` fields, `wp:anchor` floating positioning, `tblStylePr` tables, multi-column sections, footnotes, OMML MathML, and `noSmoking`.
+- **PPTX (`94.65%` on real `complex.pptx`)**: Real PowerPoint diagram matches native PDF export with curved/straight arrow connectors, `noFill` overriding `lnRef`, master/layout `txStyles` & `lstStyle` inheritance, `anchor="ctr"` inset clamping, 74 predefined table styles, compiled ECMA-376 flowcharts & donut, `buAutoNum`, `normAutofit`, `lazySlides`/`lazyMedia`, `externalMedia` policy, and strict `a14:m` OMML fallback. Not yet ported: ECharts 2D charts, embedded font decompression, EMF/PDF.js fallbacks, and static 3D effects.
 
 ## Origin and Attribution
 
@@ -159,7 +160,7 @@ Built as a unified architecture incorporating high-precision components from two
 - [docx-renderer](https://github.com/recon-vcs/docx-renderer) (derived from `docx-preview-sync` / `docx-preview`)
 - [pptx-renderer](https://github.com/aiden0z/pptx-renderer)
 
-Real PowerPoint fixture `tests/fixtures/real-pptx/complex.pptx` and reference `complex-ref-slide-1.png` are sourced from `aiden0z/pptx-renderer` (`docs/example/1-chart-and-complex/`, Apache-2.0).
+Real PowerPoint fixture `tests/fixtures/real-pptx/complex.pptx` and its `source.pdf` reference are sourced from `aiden0z/pptx-renderer` (`docs/example/1-chart-and-complex/`, Apache-2.0).
 
 ## License
 

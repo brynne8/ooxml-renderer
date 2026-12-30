@@ -147,6 +147,13 @@ try {
       2,
     ),
   );
+
+  const failingPages = docxScores.filter((s) => s.score < 0.9);
+  if (failingPages.length > 0 || pptxScore < 0.9) {
+    throw new Error(
+      `Fidelity gate failed (<90%): docx=${JSON.stringify(failingPages)}, pptx=${(pptxScore * 100).toFixed(2)}%`,
+    );
+  }
 } finally {
   await browser.close();
   server.kill();

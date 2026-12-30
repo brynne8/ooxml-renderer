@@ -12,11 +12,11 @@
       },
       {
         "page": 2,
-        "scorePct": 75.3
+        "scorePct": 92.74
       },
       {
         "page": 3,
-        "scorePct": 99.72
+        "scorePct": 96.38
       },
       {
         "page": 4,
@@ -27,12 +27,12 @@
         "scorePct": 90
       }
     ],
-    "averagePct": 92.43
+    "averagePct": 95.25
   },
   "pptx": {
     "fixture": "complex.pptx",
     "slide": 1,
-    "scorePct": 78.02,
+    "scorePct": 94.65,
     "info": {
       "format": "pptx",
       "surfaceCount": 2,
