@@ -8,6 +8,7 @@ import {
   expandMceChildren,
   findRelationshipByType,
   halfPtToPt,
+  pctToDecimal,
   resolveRelationshipTarget,
   SafeZipPackage,
   sanitizeLinkHref,
@@ -506,13 +507,29 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
   const graphicData = container.path('graphic', 'graphicData');
   const pic = graphicData.child('pic');
   if (pic.exists) {
-    const blip = pic.path('blipFill', 'blip');
+    const blipFill = pic.child('blipFill');
+    const blip = blipFill.child('blip');
     const embedId = blip.attr('r:embed');
     const linkId = blip.attr('r:link');
     const relId = embedId ?? linkId;
     const rel = relId ? ctx.rels.get(relId) : undefined;
     if (!rel) return null;
     const alt = pic.path('nvPicPr', 'cNvPr').attr('descr');
+    const sr = blipFill.child('srcRect');
+    const srcRect = sr.exists
+      ? {
+          l: pctToDecimal(sr.numAttr('l') ?? 0),
+          t: pctToDecimal(sr.numAttr('t') ?? 0),
+          r: pctToDecimal(sr.numAttr('r') ?? 0),
+          b: pctToDecimal(sr.numAttr('b') ?? 0),
+        }
+      : undefined;
+    const xfrm = pic.path('spPr', 'xfrm');
+    const rotRaw = xfrm.exists ? (xfrm.numAttr('rot') ?? 0) : 0;
+    const rotationDeg = rotRaw ? rotRaw / 60000 : undefined;
+    const flipH = xfrm.exists ? xfrm.boolAttr('flipH', false) || undefined : undefined;
+    const flipV = xfrm.exists ? xfrm.boolAttr('flipV', false) || undefined : undefined;
+
     if (rel.targetMode === 'External') {
       return {
         kind: 'image',
@@ -520,6 +537,10 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
         externalUrl: rel.target,
         widthPx,
         heightPx,
+        rotationDeg,
+        flipH,
+        flipV,
+        srcRect,
         alt,
         floating: isFloating,
         posXPx,
@@ -536,6 +557,10 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
       packagePath: resolveRelationshipTarget(ctx.basePartPath, rel.target),
       widthPx,
       heightPx,
+      rotationDeg,
+      flipH,
+      flipV,
+      srcRect,
       alt,
       floating: isFloating,
       posXPx,
@@ -784,7 +809,11 @@ function parseTable(tblNode: SafeXmlNode, path: string, ctx: ParseContext): Docx
   const trNodes = tblNode.children('tr');
   const rowCount = trNodes.length;
   trNodes.forEach((tr, rIdx) => {
-    const isHeader = tr.path('trPr', 'tblHeader').exists;
+    const trPr = tr.child('trPr');
+    const isHeader = trPr.child('tblHeader').exists;
+    const trHeightNode = trPr.child('trHeight');
+    const heightTwip = trHeightNode.exists ? trHeightNode.numAttr('w:val') : undefined;
+    const heightPx = heightTwip !== undefined ? twipToPx(heightTwip) : undefined;
     const isFirstRow = firstRowOn && rIdx === 0;
     const isLastRow = lastRowOn && rIdx === rowCount - 1;
     const dataRowIdx = firstRowOn ? rIdx - 1 : rIdx;
@@ -871,7 +900,7 @@ function parseTable(tblNode: SafeXmlNode, path: string, ctx: ParseContext): Docx
         blocks,
       });
     });
-    rows.push({ isHeader, cells });
+    rows.push({ isHeader, heightPx, cells });
   });
 
   // Resolve vertical merges (vMerge restart/continue)
@@ -966,6 +995,11 @@ export async function parseDocx(
   const numberingXml = await pkg.readXml(numberingPath);
   const numbering = parseNumberingXml(numberingXml);
 
+  const bgNode = docXml.child('background');
+  const backgroundColor = bgNode.exists
+    ? normalizeHex(bgNode.attr('w:color'), theme, bgNode.attr('w:themeColor'))
+    : undefined;
+
   const body = docXml.child('body');
   const ctx: ParseContext = {
     basePartPath: documentPath,
@@ -1037,6 +1071,7 @@ export async function parseDocx(
     styles,
     defaultPPr,
     defaultRPr,
+    backgroundColor,
     section,
     blocks,
     headers,

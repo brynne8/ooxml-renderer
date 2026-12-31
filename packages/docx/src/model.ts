@@ -119,6 +119,10 @@ export type DocxInline =
       externalUrl?: string;
       widthPx: number;
       heightPx: number;
+      rotationDeg?: number;
+      flipH?: boolean;
+      flipV?: boolean;
+      srcRect?: { l: number; t: number; r: number; b: number };
       alt?: string;
       floating?: boolean;
       posXPx?: number;
@@ -175,6 +179,7 @@ export interface DocxTableCell {
 
 export interface DocxTableRow {
   isHeader?: boolean;
+  heightPx?: number;
   cells: DocxTableCell[];
 }
 
@@ -218,6 +223,7 @@ export interface DocxDocument {
   styles: Map<string, DocxStyleDef>;
   defaultPPr: DocxParagraphStyle;
   defaultRPr: DocxRunStyle;
+  backgroundColor?: string;
   section: DocxSectionProps;
   blocks: DocxBlock[];
   headers: Map<string, DocxHeaderFooter>;

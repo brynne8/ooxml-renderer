@@ -210,7 +210,7 @@ export function renderOmmlNode(node: OmmlNode): Element {
 export function renderOmmlToMathElement(node: OmmlNode): HTMLElement {
   const rendered = renderOmmlNode(node);
   if (rendered.localName === 'math') {
-    if (node.kind === 'mathPara' && node.justification) {
+    if (node.kind === 'mathPara') {
       const wrapper = document.createElement('div');
       wrapper.className = 'ooxml-math-para';
       wrapper.style.textAlign =
@@ -219,6 +219,7 @@ export function renderOmmlToMathElement(node: OmmlNode): HTMLElement {
           : node.justification === 'right'
             ? 'right'
             : 'center';
+      wrapper.style.margin = '0.5em 0';
       wrapper.appendChild(rendered);
       return wrapper;
     }

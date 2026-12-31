@@ -201,20 +201,114 @@ function renderInlineSync(
     }
     case 'image': {
       const img = document.createElement('img');
-      img.style.width = `${item.widthPx}px`;
-      img.style.height = `${item.heightPx}px`;
-      img.style.objectFit = 'contain';
-      img.style.verticalAlign = 'bottom';
+      img.style.display = 'block';
+      img.style.width = '100%';
+      img.style.height = '100%';
+      img.style.objectFit = 'fill';
       if (item.alt) img.alt = item.alt;
-      if (item.floating && (item.wrapMode === 'square' || item.wrapMode === 'tight')) {
-        img.style.float = (item.posXPx ?? 0) > 150 ? 'right' : 'left';
-        img.style.margin = (item.posXPx ?? 0) > 150 ? '0 0 8px 12px' : '0 12px 8px 0';
-      } else if (item.floating && (item.posXPx !== undefined || item.posYPx !== undefined)) {
+
+      // Apply OOXML a:srcRect cropping using scaled image inside an overflow:hidden frame
+      // (matching Word's exact crop behavior rather than leaving transparent inset margins).
+      const hasCrop =
+        item.srcRect &&
+        (item.srcRect.l !== 0 ||
+          item.srcRect.t !== 0 ||
+          item.srcRect.r !== 0 ||
+          item.srcRect.b !== 0);
+
+      // Only wrap in a crop frame when a:srcRect actually clips the image;
+      // unwrapped <img> avoids extra inline-block strut height in paragraphs.
+      if (!hasCrop) {
+        img.style.display = 'inline-block';
+        img.style.width = `${item.widthPx}px`;
+        img.style.height = `${item.heightPx}px`;
+        img.style.verticalAlign = 'bottom';
+        const txParts: string[] = [];
+        if (item.rotationDeg) txParts.push(`rotate(${item.rotationDeg}deg)`);
+        if (item.flipH || item.flipV) {
+          txParts.push(`scale(${item.flipH ? -1 : 1}, ${item.flipV ? -1 : 1})`);
+        }
+        if (txParts.length > 0) {
+          img.style.transform = txParts.join(' ');
+          img.style.transformOrigin = 'center center';
+        }
+        if (item.floating && (item.wrapMode === 'square' || item.wrapMode === 'tight')) {
+          img.style.float = (item.posXPx ?? 0) > 150 ? 'right' : 'left';
+          img.style.margin = (item.posXPx ?? 0) > 150 ? '0 0 8px 12px' : '0 12px 8px 0';
+        } else if (item.floating && (item.posXPx !== undefined || item.posYPx !== undefined)) {
+          img.style.position = 'absolute';
+          img.style.left = `${item.posXPx ?? 0}px`;
+          img.style.top = `${item.posYPx ?? 0}px`;
+          img.style.zIndex = item.behindDoc ? '0' : '2';
+          img.style.pointerEvents = 'none';
+        }
+        if (item.externalUrl) {
+          const allowed = mediaCache.resolveExternal(item.externalUrl, {
+            externalMedia: options.externalMedia,
+          });
+          if (!allowed) return document.createTextNode('');
+          img.src = allowed;
+        } else if (item.packagePath) {
+          asyncTasks.push(
+            mediaCache
+              .resolvePackageMedia(item.packagePath, {
+                signal: options.signal,
+                externalMedia: options.externalMedia,
+              })
+              .then(async (url) => {
+                if (url && !options.signal?.aborted) {
+                  img.src = url;
+                  if (typeof img.decode === 'function') {
+                    try {
+                      await img.decode();
+                    } catch {}
+                  }
+                }
+              }),
+          );
+        }
+        return img;
+      }
+
+      const frame = document.createElement('span');
+      frame.className = 'ooxml-docx-image-frame';
+      frame.style.display = 'inline-block';
+      frame.style.lineHeight = '0';
+      frame.style.verticalAlign = 'bottom';
+      frame.style.overflow = 'hidden';
+      frame.style.position = 'relative';
+      frame.style.width = `${item.widthPx}px`;
+      frame.style.height = `${item.heightPx}px`;
+
+      if (hasCrop && item.srcRect) {
+        const visW = Math.max(0.01, 1 - item.srcRect.l - item.srcRect.r);
+        const visH = Math.max(0.01, 1 - item.srcRect.t - item.srcRect.b);
         img.style.position = 'absolute';
-        img.style.left = `${item.posXPx ?? 0}px`;
-        img.style.top = `${item.posYPx ?? 0}px`;
-        img.style.zIndex = item.behindDoc ? '0' : '2';
-        img.style.pointerEvents = 'none';
+        img.style.width = `${(1 / visW) * 100}%`;
+        img.style.height = `${(1 / visH) * 100}%`;
+        img.style.left = `${(-item.srcRect.l / visW) * 100}%`;
+        img.style.top = `${(-item.srcRect.t / visH) * 100}%`;
+      }
+
+      const txParts: string[] = [];
+      if (item.rotationDeg) txParts.push(`rotate(${item.rotationDeg}deg)`);
+      if (item.flipH || item.flipV) {
+        txParts.push(`scale(${item.flipH ? -1 : 1}, ${item.flipV ? -1 : 1})`);
+      }
+      if (txParts.length > 0) {
+        frame.style.transform = txParts.join(' ');
+        frame.style.transformOrigin = 'center center';
+      }
+
+      if (item.floating && (item.wrapMode === 'square' || item.wrapMode === 'tight')) {
+        frame.style.float = (item.posXPx ?? 0) > 150 ? 'right' : 'left';
+        frame.style.margin = (item.posXPx ?? 0) > 150 ? '0 0 8px 12px' : '0 12px 8px 0';
+      } else if (item.floating && (item.posXPx !== undefined || item.posYPx !== undefined)) {
+        frame.style.position = 'absolute';
+        frame.style.left = `${item.posXPx ?? 0}px`;
+        frame.style.top = `${item.posYPx ?? 0}px`;
+        frame.style.zIndex = item.behindDoc ? '0' : '2';
+        frame.style.pointerEvents = 'none';
       }
       if (item.externalUrl) {
         const allowed = mediaCache.resolveExternal(item.externalUrl, {
@@ -229,12 +323,20 @@ function renderInlineSync(
               signal: options.signal,
               externalMedia: options.externalMedia,
             })
-            .then((url) => {
-              if (url && !options.signal?.aborted) img.src = url;
+            .then(async (url) => {
+              if (url && !options.signal?.aborted) {
+                img.src = url;
+                if (typeof img.decode === 'function') {
+                  try {
+                    await img.decode();
+                  } catch {}
+                }
+              }
             }),
         );
       }
-      return img;
+      frame.appendChild(img);
+      return frame;
     }
     case 'shape': {
       const wrapper = document.createElement('span');
@@ -441,11 +543,13 @@ function renderTable(
   const tbody = document.createElement('tbody');
   for (const row of tbl.rows) {
     const tr = document.createElement('tr');
+    if (row.heightPx && row.heightPx > 0) tr.style.height = `${row.heightPx}px`;
     for (const cell of row.cells) {
       if (cell.vMergeContinue) continue;
       const td = document.createElement('td');
       td.dataset.rendererPath = cell.path;
-      td.style.padding = '4px 6px';
+      // Default OOXML Normal Table cell margins: top/bottom 0, left/right 108 twips (7.2px).
+      td.style.padding = '0 7.2px';
       td.style.verticalAlign = 'top';
       if (cell.colSpan > 1) td.colSpan = cell.colSpan;
       if (cell.rowSpan > 1) td.rowSpan = cell.rowSpan;
@@ -458,7 +562,11 @@ function renderTable(
       if (cell.borders?.left) td.style.borderLeft = `${cell.borders.left.widthPx}px ${cell.borders.left.style} ${cell.borders.left.color}`;
       for (const blk of cell.blocks) {
         if (blk.kind === 'paragraph') {
-          td.appendChild(renderParagraph(blk, mediaCache, asyncTasks, options));
+          const pEl = renderParagraph(blk, mediaCache, asyncTasks, options);
+          if (blk.pPr.spaceAfterPt === undefined || blk.pPr.spaceAfterPt === 4) {
+            pEl.style.paddingBottom = '0';
+          }
+          td.appendChild(pEl);
         } else if (blk.kind === 'table') {
           td.appendChild(renderTable(blk, mediaCache, asyncTasks, options));
         }
@@ -474,6 +582,7 @@ function renderTable(
 interface PageSlice {
   blocks: DocxBlock[];
   section: DocxSectionProps;
+  isSectionStart?: boolean;
 }
 
 function collectFootnoteIds(blocks: readonly DocxBlock[]): string[] {
@@ -499,11 +608,16 @@ function collectFootnoteIds(blocks: readonly DocxBlock[]): string[] {
 }
 
 function splitBlocksIntoPages(blocks: readonly DocxBlock[], defaultSection: DocxSectionProps): PageSlice[] {
-  const pages: PageSlice[] = [{ blocks: [], section: defaultSection }];
+  const pages: PageSlice[] = [{ blocks: [], section: defaultSection, isSectionStart: true }];
   for (const blk of blocks) {
     if (blk.kind === 'sectionBreak') {
-      pages[pages.length - 1].section = blk.section;
-      pages.push({ blocks: [], section: defaultSection });
+      // An inline <w:sectPr> ends the preceding section: stamp its geometry onto all
+      // pages belonging to that section (not just the last slice before the break).
+      for (let i = pages.length - 1; i >= 0; i--) {
+        pages[i].section = blk.section;
+        if (pages[i].isSectionStart) break;
+      }
+      pages.push({ blocks: [], section: defaultSection, isSectionStart: true });
       continue;
     }
     if (blk.kind === 'pageBreak') {
@@ -514,13 +628,41 @@ function splitBlocksIntoPages(blocks: readonly DocxBlock[], defaultSection: Docx
     if (blk.kind === 'paragraph' && blk.pPr.pageBreakBefore && cur.blocks.length > 0) {
       pages.push({ blocks: [], section: defaultSection });
     }
-    pages[pages.length - 1].blocks.push(blk);
     if (
       blk.kind === 'paragraph' &&
       blk.inlines.some((item) => item.kind === 'break' && item.breakType === 'page')
     ) {
-      pages.push({ blocks: [], section: defaultSection });
+      // Split the paragraph right at each <w:br w:type="page"/> boundary so text AFTER
+      // the break starts on the next page instead of stranding before the break, and
+      // break-only paragraphs don't emit blank pages.
+      let segment: DocxInline[] = [];
+      let segIndex = 0;
+      const flushSegment = (): void => {
+        if (segment.length > 0) {
+          pages[pages.length - 1].blocks.push({
+            ...blk,
+            path: segIndex === 0 ? blk.path : `${blk.path}#seg${segIndex}`,
+            listMarker: segIndex === 0 ? blk.listMarker : undefined,
+            inlines: segment,
+          });
+          segIndex += 1;
+          segment = [];
+        }
+      };
+      for (const inline of blk.inlines) {
+        if (inline.kind === 'break' && inline.breakType === 'page') {
+          flushSegment();
+          if (pages[pages.length - 1].blocks.length > 0) {
+            pages.push({ blocks: [], section: defaultSection });
+          }
+        } else {
+          segment.push(inline);
+        }
+      }
+      flushSegment();
+      continue;
     }
+    pages[pages.length - 1].blocks.push(blk);
   }
   return pages.filter((p, idx) => idx === 0 || p.blocks.length > 0);
 }
@@ -557,7 +699,7 @@ export async function renderDocxDocument(
     pageEl.style.width = `${sec.pageSize.widthPx}px`;
     pageEl.style.minHeight = `${sec.pageSize.heightPx}px`;
     pageEl.style.padding = `${sec.margins.topPx}px ${sec.margins.rightPx}px ${sec.margins.bottomPx}px ${sec.margins.leftPx}px`;
-    pageEl.style.background = '#ffffff';
+    pageEl.style.background = doc.backgroundColor ?? '#ffffff';
     pageEl.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.16)';
     return pageEl;
   };
@@ -611,7 +753,11 @@ export async function renderDocxDocument(
       sectionType: sec.type,
       pageNumberStart: sec.pageNumberStart,
     });
-    if (surfaces.length > 0 && needsParityBlankPage(surfaces.length + 1, reqParity)) {
+    if (
+      slice.isSectionStart &&
+      surfaces.length > 0 &&
+      needsParityBlankPage(surfaces.length + 1, reqParity)
+    ) {
       const blankIdx = surfaces.length;
       const blankEl = createPageShell(sec, blankIdx, true);
       wrapper.appendChild(blankEl);
@@ -732,6 +878,16 @@ export async function renderDocxDocument(
       if (height > 0) canMeasure = true;
 
       if (canMeasure && current.elements.length > 0 && height > contentMaxHeight + 0.5) {
+        // Word never spawns a blank overflow page just to carry an empty/whitespace-only
+        // spacer paragraph that follows real content.
+        const isWhitespaceOnly =
+          blk.kind === 'paragraph' &&
+          !blk.listMarker &&
+          blk.inlines.every((it) => it.kind === 'text' && it.text.trim().length === 0);
+        if (isWhitespaceOnly) {
+          current.bodyEl.removeChild(el);
+          continue;
+        }
         const decision = decideBreakAction({
           overflow: 'full',
           block: desc,
@@ -821,7 +977,11 @@ export async function renderDocxDocument(
       currentBlocks.push(blk);
     }
 
-    finalizePage(current, currentBlocks);
+    if (current.elements.length > 0 || surfaces.length === 0) {
+      finalizePage(current, currentBlocks);
+    } else {
+      current.pageEl.remove();
+    }
   }
 
   await Promise.allSettled(asyncTasks);
