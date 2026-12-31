@@ -37,6 +37,7 @@ import {
   type DrawingTheme,
 } from '@ooxml-renderer/drawingml';
 import { parseOmml } from '@ooxml-renderer/omml';
+import { DEFAULT_PPTX_LINE_HEIGHT_EM } from './font-metrics';
 import { getPredefinedTableStyle } from './predefined-table-styles';
 import type {
   PptxBackground,
@@ -46,6 +47,7 @@ import type {
   PptxMathNode,
   PptxNode,
   PptxParagraphItem,
+  PptxParagraphStyle,
   PptxPicNode,
   PptxPlaceholderInfo,
   PptxPresentation,
@@ -138,6 +140,83 @@ function parseRunStyle(rPr: SafeXmlNode, theme: DrawingTheme, rels: Relationship
   return style;
 }
 
+function parseParagraphStyle(
+  pPr: SafeXmlNode,
+  theme: DrawingTheme,
+  rels: RelationshipMap,
+): PptxParagraphStyle {
+  const style: PptxParagraphStyle = {};
+  if (!pPr.exists) return style;
+  const algn = pPr.attr('algn');
+  if (algn === 'ctr') style.alignment = 'center';
+  else if (algn === 'r') style.alignment = 'right';
+  else if (algn === 'just') style.alignment = 'justify';
+  else if (algn === 'l') style.alignment = 'left';
+
+  const buNone = pPr.child('buNone').exists;
+  if (!buNone) {
+    const buAuto = pPr.child('buAutoNum');
+    if (buAuto.exists) {
+      style.autoNumType = buAuto.attr('type');
+      style.autoNumStartAt = buAuto.intAttr('startAt') ?? 1;
+    } else {
+      const ch = pPr.child('buChar').attr('char');
+      if (ch) style.bulletChar = ch;
+    }
+  }
+
+  const spcBef = pPr.child('spcBef');
+  if (spcBef.exists) {
+    const pts = spcBef.child('spcPts').numAttr('val');
+    const pct = spcBef.child('spcPct').numAttr('val');
+    if (pts !== undefined) style.spaceBeforePt = hundredthPtToPt(pts);
+    else if (pct !== undefined) style.spaceBeforePct = pctToDecimal(pct);
+  }
+  const spcAft = pPr.child('spcAft');
+  if (spcAft.exists) {
+    const pts = spcAft.child('spcPts').numAttr('val');
+    const pct = spcAft.child('spcPct').numAttr('val');
+    if (pts !== undefined) style.spaceAfterPt = hundredthPtToPt(pts);
+    else if (pct !== undefined) style.spaceAfterPct = pctToDecimal(pct);
+  }
+
+  const lnSpcPct = pPr.path('lnSpc', 'spcPct').numAttr('val');
+  if (lnSpcPct !== undefined) {
+    style.lineHeightPct = pctToDecimal(lnSpcPct);
+  } else {
+    const lnSpcPts = pPr.path('lnSpc', 'spcPts').numAttr('val');
+    if (lnSpcPts !== undefined) style.lineHeightPt = hundredthPtToPt(lnSpcPts);
+  }
+
+  const defRPr = pPr.child('defRPr');
+  if (defRPr.exists) {
+    const run = parseRunStyle(defRPr, theme, rels);
+    if (Object.keys(run).length > 0) style.runStyle = run;
+  }
+  return style;
+}
+
+function mergeParagraphStyles(
+  base: PptxParagraphStyle | undefined,
+  override: PptxParagraphStyle | undefined,
+): PptxParagraphStyle | undefined {
+  if (!base && !override) return undefined;
+  const out: PptxParagraphStyle = { ...(base ?? {}), ...(override ?? {}) };
+  if (override?.lineHeightPct !== undefined || override?.lineHeightPt !== undefined) {
+    if (override.lineHeightPct === undefined) delete out.lineHeightPct;
+    if (override.lineHeightPt === undefined) delete out.lineHeightPt;
+  }
+  if (override?.spaceBeforePct !== undefined || override?.spaceBeforePt !== undefined) {
+    if (override.spaceBeforePct === undefined) delete out.spaceBeforePct;
+    if (override.spaceBeforePt === undefined) delete out.spaceBeforePt;
+  }
+  if (override?.spaceAfterPct !== undefined || override?.spaceAfterPt !== undefined) {
+    if (override.spaceAfterPct === undefined) delete out.spaceAfterPct;
+    if (override.spaceAfterPt === undefined) delete out.spaceAfterPt;
+  }
+  return out;
+}
+
 function parseTextBody(
   txBody: SafeXmlNode,
   theme: DrawingTheme,
@@ -153,6 +232,7 @@ function parseTextBody(
     insetBottomPx: number;
     vertical?: string;
   },
+  inheritedParagraphStyle?: PptxParagraphStyle,
 ): PptxTextBody | undefined {
   if (!txBody.exists) return undefined;
   const bodyPr = txBody.child('bodyPr');
@@ -168,14 +248,13 @@ function parseTextBody(
         vertical: bodyPr.attr('vert') ?? inheritedBodyProps.vertical,
       }
     : localProps;
-  const lstStyleDefRPr = txBody.path('lstStyle', 'lvl1pPr', 'defRPr');
-  const placeholderRunStyle = lstStyleDefRPr.exists
-    ? parseRunStyle(lstStyleDefRPr, theme, rels)
-    : undefined;
+  const localStorage = parseParagraphStyle(txBody.path('lstStyle', 'lvl1pPr'), theme, rels);
+  const placeholderRunStyle = localStorage.runStyle;
   const mergedPhStyle: PptxRunStyle | undefined =
     placeholderStyle || placeholderRunStyle
       ? { ...(placeholderStyle ?? {}), ...(placeholderRunStyle ?? {}) }
       : undefined;
+  const paragraphDefaults = mergeParagraphStyles(inheritedParagraphStyle, localStorage);
   const normAutofit = bodyPr.child('normAutofit');
   const fontScale = normAutofit.exists
     ? parseTextPercentage(normAutofit.attr('fontScale'))
@@ -185,14 +264,26 @@ function parseTextBody(
   let autoNumSeq = 0;
   for (const p of txBody.children('p')) {
     const pPr = p.child('pPr');
-    const algn = pPr.attr('algn');
-    const alignment: PptxTextParagraph['alignment'] =
-      algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' ? 'justify' : algn === 'l' ? 'left' : undefined;
+    const own = parseParagraphStyle(pPr, theme, rels);
+    const alignment = own.alignment ?? paragraphDefaults?.alignment;
+
+    let buChar = paragraphDefaults?.bulletChar;
+    let autoNumType = paragraphDefaults?.autoNumType;
+    let autoNumStartAt = paragraphDefaults?.autoNumStartAt;
     const buNone = pPr.child('buNone').exists;
-    const buAuto = !buNone ? pPr.child('buAutoNum') : null;
-    let buChar = !buNone ? pPr.child('buChar').attr('char') : undefined;
-    const autoNumType = buAuto?.exists ? buAuto.attr('type') : undefined;
-    const autoNumStartAt = buAuto?.exists ? (buAuto.intAttr('startAt') ?? 1) : undefined;
+    if (buNone) {
+      buChar = undefined;
+      autoNumType = undefined;
+      autoNumStartAt = undefined;
+    } else if (own.autoNumType) {
+      autoNumType = own.autoNumType;
+      autoNumStartAt = own.autoNumStartAt ?? 1;
+      buChar = undefined;
+    } else if (own.bulletChar) {
+      buChar = own.bulletChar;
+      autoNumType = undefined;
+      autoNumStartAt = undefined;
+    }
     if (autoNumType) {
       if (autoNumSeq === 0) autoNumSeq = autoNumStartAt ?? 1;
       const numText = formatCounter(autoNumSeq, autoNumType);
@@ -208,14 +299,12 @@ function parseTextBody(
 
     const defRPrStyle: PptxRunStyle = {
       ...(mergedPhStyle ?? {}),
-      ...parseRunStyle(pPr.child('defRPr'), theme, rels),
+      ...(own.runStyle ?? {}),
     };
     if (!defRPrStyle.color && defaultFontColor) {
       defRPrStyle.color = defaultFontColor;
     }
-
-    const lnSpc = pPr.path('lnSpc', 'spcPct').numAttr('val');
-    const lineHeight = lnSpc !== undefined ? Math.round(pctToDecimal(lnSpc) * 1000) / 1000 : undefined;
+    const endParaRPrStyle = parseRunStyle(p.child('endParaRPr'), theme, rels);
 
     const items: PptxParagraphItem[] = [];
     for (const child of expandMceChildren(p, {
@@ -245,17 +334,73 @@ function parseTextBody(
       }
     }
 
+    let maxRunFontPt: number | undefined;
+    for (const item of items) {
+      if (item.kind === 'text' && item.style.fontSizePt) {
+        maxRunFontPt = Math.max(maxRunFontPt ?? 0, item.style.fontSizePt);
+      }
+    }
+    const paragraphFontPt = maxRunFontPt ?? defRPrStyle.fontSizePt ?? 18;
+    // The paragraph mark (a:endParaRPr) sets the line height of empty paragraphs.
+    const defaultFontPt = endParaRPrStyle.fontSizePt ?? defRPrStyle.fontSizePt ?? maxRunFontPt ?? 18;
+    const lineHeightEm = DEFAULT_PPTX_LINE_HEIGHT_EM;
+    const singleLinePt = paragraphFontPt * lineHeightEm;
+
+    const resolveSpacing = (
+      nodeName: 'spcBef' | 'spcAft',
+      ownPct: number | undefined,
+      ownPt: number | undefined,
+      basePct: number | undefined,
+      basePt: number | undefined,
+    ): number | undefined => {
+      if (pPr.child(nodeName).exists) {
+        if (ownPct !== undefined) return ownPct * singleLinePt;
+        return ownPt;
+      }
+      if (basePct !== undefined) return basePct * singleLinePt;
+      return basePt;
+    };
+    // PowerPoint does not apply space-before to the first paragraph of a text frame.
+    const spaceBeforePt =
+      paragraphs.length === 0
+        ? 0
+        : (resolveSpacing('spcBef', own.spaceBeforePct, own.spaceBeforePt, paragraphDefaults?.spaceBeforePct, paragraphDefaults?.spaceBeforePt) ?? 0);
+    const spaceAfterPt =
+      resolveSpacing('spcAft', own.spaceAfterPct, own.spaceAfterPt, paragraphDefaults?.spaceAfterPct, paragraphDefaults?.spaceAfterPt) ?? 0;
+
+    let lineHeight: number | undefined = lineHeightEm;
+    if (pPr.path('lnSpc').exists) {
+      if (own.lineHeightPct !== undefined) {
+        lineHeight = Math.round(own.lineHeightPct * lineHeightEm * 1000) / 1000;
+      } else if (own.lineHeightPt !== undefined) {
+        lineHeight = Math.round((own.lineHeightPt / paragraphFontPt) * 1000) / 1000;
+      }
+    } else if (paragraphDefaults?.lineHeightPct !== undefined) {
+      lineHeight = Math.round(paragraphDefaults.lineHeightPct * lineHeightEm * 1000) / 1000;
+    } else if (paragraphDefaults?.lineHeightPt !== undefined) {
+      lineHeight = Math.round((paragraphDefaults.lineHeightPt / paragraphFontPt) * 1000) / 1000;
+    }
+
     paragraphs.push({
       alignment,
       bulletChar: buChar,
       autoNumType,
       autoNumStartAt,
+      spaceBeforePt,
+      spaceAfterPt,
       lineHeight,
+      fontSizePt: defaultFontPt,
       items,
     });
   }
 
-  return { props, fontScale, placeholderRunStyle, paragraphs };
+  return {
+    props,
+    fontScale,
+    placeholderRunStyle,
+    placeholderParagraphStyle: localStorage,
+    paragraphs,
+  };
 }
 
 function parseBackground(
@@ -291,7 +436,10 @@ interface NodeParseContext {
   masterPlaceholders?: readonly PptxShapeNode[];
   masterTitleStyle?: PptxRunStyle;
   masterBodyStyle?: PptxRunStyle;
+  masterTitleParagraphStyle?: PptxParagraphStyle;
+  masterBodyParagraphStyle?: PptxParagraphStyle;
   defaultTextStyle?: PptxRunStyle;
+  defaultParagraphStyle?: PptxParagraphStyle;
   pathPrefix: string;
 }
 
@@ -382,6 +530,11 @@ function parseShapeNode(node: SafeXmlNode, index: number, ctx: NodeParseContext)
     : phType
       ? ctx.masterBodyStyle
       : ctx.defaultTextStyle;
+  const baseParagraphStyle = isTitle
+    ? ctx.masterTitleParagraphStyle
+    : phType
+      ? ctx.masterBodyParagraphStyle
+      : ctx.defaultParagraphStyle;
   const inheritedRunStyle: PptxRunStyle | undefined =
     baseMasterStyle || masterMatch?.textBody?.placeholderRunStyle || layoutMatch?.textBody?.placeholderRunStyle
       ? {
@@ -390,6 +543,13 @@ function parseShapeNode(node: SafeXmlNode, index: number, ctx: NodeParseContext)
           ...(layoutMatch?.textBody?.placeholderRunStyle ?? {}),
         }
       : undefined;
+  const inheritedParagraphStyle = mergeParagraphStyles(
+    mergeParagraphStyles(
+      baseParagraphStyle,
+      masterMatch?.textBody?.placeholderParagraphStyle,
+    ),
+    layoutMatch?.textBody?.placeholderParagraphStyle,
+  );
   const inheritedBodyProps = layoutMatch?.textBody?.props ?? masterMatch?.textBody?.props;
 
   const shadow = parseOuterShadow(spPr.child('effectLst'), ctx.theme);
@@ -400,6 +560,7 @@ function parseShapeNode(node: SafeXmlNode, index: number, ctx: NodeParseContext)
     styleFontColor,
     inheritedRunStyle,
     inheritedBodyProps,
+    inheritedParagraphStyle,
   );
 
   return {
@@ -731,10 +892,16 @@ export async function parsePptx(
     const cSld = xml.child('cSld');
     const background = parseBackground(cSld, theme, masterPath, rels);
     const txStyles = xml.child('txStyles');
-    const titleDefRPr = txStyles.path('titleStyle', 'lvl1pPr', 'defRPr');
-    const bodyDefRPr = txStyles.path('bodyStyle', 'lvl1pPr', 'defRPr');
-    const titleStyle = titleDefRPr.exists ? parseRunStyle(titleDefRPr, theme, rels) : undefined;
-    const bodyStyle = bodyDefRPr.exists ? parseRunStyle(bodyDefRPr, theme, rels) : undefined;
+    const titleLvl1 = txStyles.path('titleStyle', 'lvl1pPr');
+    const bodyLvl1 = txStyles.path('bodyStyle', 'lvl1pPr');
+    const titleParagraphStyle = titleLvl1.exists
+      ? parseParagraphStyle(titleLvl1, theme, rels)
+      : undefined;
+    const bodyParagraphStyle = bodyLvl1.exists
+      ? parseParagraphStyle(bodyLvl1, theme, rels)
+      : undefined;
+    const titleStyle = titleParagraphStyle?.runStyle;
+    const bodyStyle = bodyParagraphStyle?.runStyle;
 
     const allNodes = parseSpTreeNodes(cSld.child('spTree'), {
       basePartPath: masterPath,
@@ -742,6 +909,8 @@ export async function parsePptx(
       theme,
       masterTitleStyle: titleStyle,
       masterBodyStyle: bodyStyle,
+      masterTitleParagraphStyle: titleParagraphStyle,
+      masterBodyParagraphStyle: bodyParagraphStyle,
       pathPrefix: `master(${masterPath})`,
     });
     const { nonPlaceholders, placeholders } = splitPlaceholders(allNodes);
@@ -754,6 +923,8 @@ export async function parsePptx(
       placeholders,
       titleStyle,
       bodyStyle,
+      titleParagraphStyle,
+      bodyParagraphStyle,
     };
     masters.set(masterPath, master);
     return master;
@@ -833,6 +1004,10 @@ export async function parsePptx(
       showMasterSp = slideXml.boolAttr('showMasterSp', true);
       const cSld = slideXml.child('cSld');
       background = parseBackground(cSld, theme, slidePath, slideRels);
+      const presDefaultLvl1 = presXml.path('defaultTextStyle', 'lvl1pPr');
+      const defaultParagraphStyle = presDefaultLvl1.exists
+        ? parseParagraphStyle(presDefaultLvl1, theme, presRels)
+        : undefined;
       loadedNodes = parseSpTreeNodes(cSld.child('spTree'), {
         basePartPath: slidePath,
         rels: slideRels,
@@ -842,6 +1017,10 @@ export async function parsePptx(
         masterPlaceholders: master?.placeholders,
         masterTitleStyle: master?.titleStyle,
         masterBodyStyle: master?.bodyStyle,
+        masterTitleParagraphStyle: master?.titleParagraphStyle,
+        masterBodyParagraphStyle: master?.bodyParagraphStyle,
+        defaultTextStyle: defaultParagraphStyle?.runStyle,
+        defaultParagraphStyle,
         pathPrefix: `slide/${i}`,
       });
       slide.showMasterSp = showMasterSp;

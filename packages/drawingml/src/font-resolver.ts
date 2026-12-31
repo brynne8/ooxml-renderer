@@ -64,11 +64,18 @@ const FONT_FAMILY_ALIASES: Record<string, readonly string[]> = {
   'microsoft yahei': ['Microsoft YaHei', '微软雅黑'],
   'microsoft yahei ui': ['Microsoft YaHei UI', 'Microsoft YaHei', '微软雅黑'],
   微软雅黑: ['微软雅黑', 'Microsoft YaHei'],
-  dengxian: ['DengXian', '等线'],
-  等线: ['等线', 'DengXian'],
+  // DengXian (等线) is a sans-serif / light Heiti style; on macOS use Heiti SC (sans) rather than a Songti serif.
+  dengxian: ['DengXian', '等线', 'Heiti SC', 'PingFang SC', 'Hiragino Sans GB', 'sans-serif'],
+  等线: ['等线', 'DengXian', 'Heiti SC', 'PingFang SC', 'Hiragino Sans GB', 'sans-serif'],
   simhei: ['SimHei', '黑体'],
   黑体: ['黑体', 'SimHei'],
   'heiti sc': ['Heiti SC', '黑体', 'SimHei'],
+  // Windows 隶书 (LiSu) is absent on macOS; 报隶-简 (Baoli SC) is the closest clerical-script match.
+  // LiSu uses PowerPoint's standard 1.2em single line height (verified against the native reference).
+  隶书: ['报隶-简', 'Baoli SC', '隶变-简', 'Libian SC', 'LiSu', 'STLiti', '楷体', 'Kaiti SC', 'serif'],
+  lisu: ['隶书', '报隶-简', 'Baoli SC', '隶变-简', 'Libian SC', 'LiSu', 'STLiti', '楷体', 'Kaiti SC', 'serif'],
+  simli: ['SimLi', '隶书', '报隶-简', 'Baoli SC', '隶变-简', 'Libian SC', 'STLiti', '楷体', 'Kaiti SC', 'serif'],
+  stliti: ['STLiti', '隶书', '报隶-简', 'Baoli SC', '隶变-简', 'Libian SC', 'LiSu', '楷体', 'Kaiti SC', 'serif'],
 };
 
 function normalizeFamily(name: string): string {

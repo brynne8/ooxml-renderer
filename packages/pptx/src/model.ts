@@ -54,8 +54,31 @@ export interface PptxTextParagraph {
   autoNumStartAt?: number;
   spaceBeforePt?: number;
   spaceAfterPt?: number;
+  /** CSS line-height multiplier (PowerPoint single spacing is 1.2em). */
   lineHeight?: number;
+  /** Effective default font size for this paragraph (used for empty paragraphs and spacing). */
+  fontSizePt?: number;
   items: PptxParagraphItem[];
+}
+
+/** Raw paragraph-level properties from a:lvlNpPr (a:pPr) defaults, inherited across master/layout/shape. */
+export interface PptxParagraphStyle {
+  alignment?: PptxTextParagraph['alignment'];
+  bulletChar?: string;
+  autoNumType?: string;
+  autoNumStartAt?: number;
+  /** Absolute spacing from a:spcBef/a:spcAft/a:spcPts (points). */
+  spaceBeforePt?: number;
+  spaceAfterPt?: number;
+  /** Relative spacing from a:spcBef/a:spcAft/a:spcPct (fraction of single line height, 0.2 = 20%). */
+  spaceBeforePct?: number;
+  spaceAfterPct?: number;
+  /** Line spacing from a:lnSpc/a:spcPct (fraction of single line spacing, 0.9 = 90%). */
+  lineHeightPct?: number;
+  /** Line spacing from a:lnSpc/a:spcPts (absolute points). */
+  lineHeightPt?: number;
+  /** Default run style from a:defRPr. */
+  runStyle?: PptxRunStyle;
 }
 
 export interface PptxTextBody {
@@ -63,6 +86,8 @@ export interface PptxTextBody {
   fontScale?: number; // 0..1 from a:normAutofit@fontScale
   /** Inherited level-1 default run style from placeholder lstStyle (for layout/master matching). */
   placeholderRunStyle?: PptxRunStyle;
+  /** Inherited level-1 paragraph style from placeholder lstStyle (for layout/master matching). */
+  placeholderParagraphStyle?: PptxParagraphStyle;
   paragraphs: PptxTextParagraph[];
 }
 
@@ -155,6 +180,8 @@ export interface PptxMaster {
   placeholders: PptxShapeNode[];
   titleStyle?: PptxRunStyle;
   bodyStyle?: PptxRunStyle;
+  titleParagraphStyle?: PptxParagraphStyle;
+  bodyParagraphStyle?: PptxParagraphStyle;
 }
 
 export interface PptxLayout {

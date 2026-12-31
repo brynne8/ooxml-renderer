@@ -4,6 +4,7 @@
 
 import {
   MediaUrlCache,
+  ptToPx,
   resolveRelationshipTarget,
   type ExternalMediaPolicy,
 } from '@ooxml-renderer/core';
@@ -39,6 +40,7 @@ import type {
   PptxTableNode,
   PptxTextBody,
 } from './model';
+import { pptxBaselineShiftEm } from './font-metrics';
 import { parsePptx, type PptxParseOptions } from './parser';
 
 export interface PptxRenderOptions {
@@ -145,11 +147,33 @@ function renderTextBody(tb: PptxTextBody, container: HTMLElement, boxHeightPx?: 
     const pEl = document.createElement('div');
     pEl.style.margin = '0';
     if (p.alignment) pEl.style.textAlign = p.alignment;
-    if (p.lineHeight) pEl.style.lineHeight = String(p.lineHeight);
+    pEl.style.lineHeight = String(p.lineHeight ?? 1.2);
+    // PowerPoint's default East Asian text hanging punctuation lets end-of-line punctuation hang.
+    pEl.style.setProperty('hanging-punctuation', 'allow-end');
+    if (p.spaceBeforePt) pEl.style.marginTop = `${ptToPx(p.spaceBeforePt)}px`;
+    if (p.spaceAfterPt) pEl.style.marginBottom = `${ptToPx(p.spaceAfterPt)}px`;
+    if (p.items.length === 0) {
+      // Empty paragraphs still occupy one line box in PowerPoint (defaulting to 18pt).
+      const emptySize = p.fontSizePt ?? 18;
+      const scaled = tb.fontScale ? emptySize * tb.fontScale : emptySize;
+      pEl.style.fontSize = `${Math.round(scaled * 100) / 100}pt`;
+      pEl.appendChild(document.createElement('br'));
+    }
     if (p.bulletChar) {
       const bullet = document.createElement('span');
       bullet.textContent = `${p.bulletChar} `;
       bullet.style.marginRight = '2px';
+      let bulletPt: number | undefined;
+      for (const item of p.items) {
+        if (item.kind === 'text' && item.style.fontSizePt) {
+          bulletPt = Math.max(bulletPt ?? 0, item.style.fontSizePt);
+        }
+      }
+      const sizePt = bulletPt ?? p.fontSizePt;
+      if (sizePt) {
+        const scaled = tb.fontScale ? sizePt * tb.fontScale : sizePt;
+        bullet.style.fontSize = `${Math.round(scaled * 100) / 100}pt`;
+      }
       pEl.appendChild(bullet);
     }
     for (const item of p.items) {
@@ -174,8 +198,23 @@ function renderTextBody(tb: PptxTextBody, container: HTMLElement, boxHeightPx?: 
         if (item.style.italic) el.style.fontStyle = 'italic';
         if (item.style.underline) el.style.textDecoration = 'underline';
         if (item.style.color) el.style.color = item.style.color;
+        const shiftEm = pptxBaselineShiftEm(item.style.fontFamily);
+        if (shiftEm && item.style.fontSizePt) {
+          const scaledPx = ptToPx(tb.fontScale ? item.style.fontSizePt * tb.fontScale : item.style.fontSizePt);
+          el.style.position = 'relative';
+          el.style.top = `${Math.round(shiftEm * scaledPx * 100) / 100}px`;
+        }
         pEl.appendChild(el);
       }
+    }
+    // A trailing line break still ends with an empty line sized by the paragraph mark.
+    if (p.items.length > 0 && p.items[p.items.length - 1].kind === 'break') {
+      const tail = document.createElement('span');
+      tail.textContent = '\u200b';
+      const markSize = p.fontSizePt ?? 18;
+      const scaled = tb.fontScale ? markSize * tb.fontScale : markSize;
+      tail.style.fontSize = `${Math.round(scaled * 100) / 100}pt`;
+      pEl.appendChild(tail);
     }
     container.appendChild(pEl);
   }
@@ -263,11 +302,17 @@ function createPicElement(
   if (node.alt) img.alt = node.alt;
 
   if (node.srcRect) {
-    const top = node.srcRect.t * 100;
-    const right = node.srcRect.r * 100;
-    const bottom = node.srcRect.b * 100;
-    const left = node.srcRect.l * 100;
-    img.style.clipPath = `inset(${top}% ${right}% ${bottom}% ${left}%)`;
+    const { l, t, r, b } = node.srcRect;
+    const visibleW = Math.max(0.0001, 1 - l - r);
+    const visibleH = Math.max(0.0001, 1 - t - b);
+    // Crop the source rect and stretch the visible region to fill the frame.
+    img.style.position = 'absolute';
+    img.style.width = `${100 / visibleW}%`;
+    img.style.height = `${100 / visibleH}%`;
+    img.style.maxWidth = 'none';
+    img.style.maxHeight = 'none';
+    img.style.left = `${(-l / visibleW) * 100}%`;
+    img.style.top = `${(-t / visibleH) * 100}%`;
   }
 
   if (node.externalUrl) {
