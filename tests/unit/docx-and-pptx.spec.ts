@@ -61,6 +61,20 @@ describe('@ooxml-renderer/docx', () => {
     }
     result.dispose();
   });
+
+  it('preserves leading and repeated spaces in paragraph text runs', async () => {
+    const bytes = readFileSync(join(fixturesDir, 'text.docx'));
+    const container = document.createElement('div');
+    const result = await renderDocx(bytes, container);
+    const spans = Array.from(container.querySelectorAll('.ooxml-docx-page span')) as HTMLElement[];
+    const spaced = spans.filter((s) => /^ +| {2,}/.test(s.textContent ?? ''));
+    expect(spaced.length).toBeGreaterThan(0);
+    for (const span of spaced) expect(span.style.whiteSpace).toBe('pre-wrap');
+    expect(spans.some((s) => s.textContent === '     ')).toBe(true);
+    expect(spans.some((s) => (s.textContent ?? '').includes('text          text'))).toBe(true);
+    result.dispose();
+    container.remove();
+  });
 });
 
 describe('@ooxml-renderer/pptx', () => {

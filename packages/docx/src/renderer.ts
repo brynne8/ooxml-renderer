@@ -147,6 +147,7 @@ function renderInlineSync(
             : 'span';
       const span = document.createElement(tag);
       span.textContent = item.text;
+      span.style.whiteSpace = 'pre-wrap';
       applyRunStyle(span, item.style, runLineMultiple, item.text, skipRunLineHeight);
       return span;
     }
@@ -155,6 +156,7 @@ function renderInlineSync(
       span.className = 'ooxml-docx-field';
       span.dataset.field = item.fieldName;
       span.textContent = item.fieldName === 'PAGE' ? String(pageNumber) : item.fallbackText;
+      span.style.whiteSpace = 'pre-wrap';
       applyRunStyle(span, item.style, runLineMultiple, span.textContent, skipRunLineHeight);
       return span;
     }
@@ -162,6 +164,7 @@ function renderInlineSync(
       if (!options.renderChanges) return document.createTextNode('');
       const del = document.createElement('del');
       del.textContent = item.text;
+      del.style.whiteSpace = 'pre-wrap';
       applyRunStyle(del, item.style, runLineMultiple, item.text, skipRunLineHeight);
       del.style.color = '#dc2626';
       del.style.textDecoration = 'line-through';
