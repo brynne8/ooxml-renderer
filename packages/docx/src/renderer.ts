@@ -727,7 +727,11 @@ function collectFootnoteIds(blocks: readonly DocxBlock[]): string[] {
   return Array.from(new Set(ids));
 }
 
-function splitBlocksIntoPages(blocks: readonly DocxBlock[], defaultSection: DocxSectionProps): PageSlice[] {
+function splitBlocksIntoPages(
+  blocks: readonly DocxBlock[],
+  defaultSection: DocxSectionProps,
+  usePageBreakHints: boolean,
+): PageSlice[] {
   const pages: PageSlice[] = [{ blocks: [], section: defaultSection, isSectionStart: true }];
   for (const blk of blocks) {
     if (blk.kind === 'sectionBreak') {
@@ -745,7 +749,10 @@ function splitBlocksIntoPages(blocks: readonly DocxBlock[], defaultSection: Docx
       continue;
     }
     const cur = pages[pages.length - 1];
-    if (blk.kind === 'paragraph' && blk.pPr.pageBreakBefore && cur.blocks.length > 0) {
+    const breakBefore =
+      blk.kind === 'paragraph' &&
+      (blk.pPr.pageBreakBefore || (usePageBreakHints && blk.pPr.lastRenderedPageBreakBefore));
+    if (breakBefore && cur.blocks.length > 0) {
       pages.push({ blocks: [], section: defaultSection });
     }
     if (
@@ -787,10 +794,31 @@ function splitBlocksIntoPages(blocks: readonly DocxBlock[], defaultSection: Docx
   return pages.filter((p, idx) => idx === 0 || p.blocks.length > 0);
 }
 
-export async function renderDocxDocument(
+function countPageBreakHints(blocks: readonly DocxBlock[]): number {
+  let count = 0;
+  for (const blk of blocks) {
+    if (
+      blk.kind === 'paragraph' &&
+      blk.pPr.lastRenderedPageBreakBefore &&
+      !blk.pPr.pageBreakBefore
+    ) {
+      count += 1;
+    } else if (blk.kind === 'table') {
+      for (const row of blk.rows) {
+        for (const cell of row.cells) {
+          count += countPageBreakHints(cell.blocks);
+        }
+      }
+    }
+  }
+  return count;
+}
+
+async function renderDocxDocumentInternal(
   doc: DocxDocument,
   container: HTMLElement,
-  options: DocxRenderOptions = {},
+  options: DocxRenderOptions,
+  usePageBreakHints: boolean,
 ): Promise<DocxRenderResult> {
   await loadConfiguredFonts(options.fontFaces);
   container.innerHTML = '';
@@ -814,7 +842,7 @@ export async function renderDocxDocument(
     '.ooxml-docx-page-body > :last-child { margin-bottom: 0pt !important; }';
   wrapper.appendChild(styleEl);
 
-  const pageSlices = splitBlocksIntoPages(doc.blocks, doc.section);
+  const pageSlices = splitBlocksIntoPages(doc.blocks, doc.section, usePageBreakHints);
   const surfaces: SurfaceHandle[] = [];
 
   const createPageShell = (sec: DocxSectionProps, pageIndex: number, isParityBlank = false): HTMLElement => {
@@ -1172,6 +1200,18 @@ export async function renderDocxDocument(
       mediaCache.dispose();
     },
   };
+}
+
+export async function renderDocxDocument(
+  doc: DocxDocument,
+  container: HTMLElement,
+  options: DocxRenderOptions = {},
+): Promise<DocxRenderResult> {
+  const hints = countPageBreakHints(doc.blocks);
+  const natural = await renderDocxDocumentInternal(doc, container, options, false);
+  if (hints === 0 || natural.surfaces.length === hints + 1) return natural;
+  natural.dispose();
+  return renderDocxDocumentInternal(doc, container, options, true);
 }
 
 export async function renderDocx(

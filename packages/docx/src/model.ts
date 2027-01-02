@@ -71,6 +71,7 @@ export interface DocxParagraphStyle {
   shadingColor?: string;
   borderBottom?: string;
   pageBreakBefore?: boolean;
+  lastRenderedPageBreakBefore?: boolean;
   keepWithNext?: boolean;
   outlineLevel?: number;
   numId?: string;

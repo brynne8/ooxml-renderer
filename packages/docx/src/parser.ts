@@ -153,8 +153,8 @@ function parseRunProps(
     const raw =
       fonts.attr('w:ascii') ??
       fonts.attr('w:hAnsi') ??
-      eastAsia ??
-      resolveWordThemeFont(fonts.attr('w:asciiTheme') ?? fonts.attr('w:hAnsiTheme'), theme, eastAsiaScript);
+      resolveWordThemeFont(fonts.attr('w:asciiTheme') ?? fonts.attr('w:hAnsiTheme'), theme, eastAsiaScript) ??
+      eastAsia;
     if (raw) style.fontFamily = raw;
   }
 
@@ -718,6 +718,40 @@ function parseRunInlines(runNode: SafeXmlNode, inheritedRPr: DocxRunStyle, ctx: 
   return inlines;
 }
 
+function hasLeadingLastRenderedPageBreak(pNode: SafeXmlNode): boolean {
+  const contentLeaves = new Set([
+    't',
+    'delText',
+    'instrText',
+    'drawing',
+    'pict',
+    'tab',
+    'br',
+    'sym',
+    'footnoteReference',
+    'endnoteReference',
+  ]);
+  let found = false;
+  let sawContent = false;
+  const walk = (node: SafeXmlNode): void => {
+    for (const child of node.children()) {
+      if (found || sawContent) return;
+      const name = child.localName;
+      if (name === 'lastRenderedPageBreak') {
+        found = true;
+        return;
+      }
+      if (contentLeaves.has(name)) {
+        sawContent = true;
+        return;
+      }
+      walk(child);
+    }
+  };
+  walk(pNode);
+  return found;
+}
+
 function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): DocxParagraph {
   const pPrNode = pNode.child('pPr');
   const styleId = pPrNode.child('pStyle').attr('w:val');
@@ -725,6 +759,9 @@ function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): Do
   const localPPr = parseParagraphProps(pPrNode, ctx.theme);
   const markRPr = parseRunProps(pPrNode.child('rPr'), ctx.theme, ctx.eastAsiaScript);
   const pPr: DocxParagraphStyle = { ...inherited.pPr, ...localPPr };
+  if (!pPr.pageBreakBefore && hasLeadingLastRenderedPageBreak(pNode)) {
+    pPr.lastRenderedPageBreakBefore = true;
+  }
   if (pPr.lineTwip !== undefined) {
     pPr.lineHeight = computeLineHeightValue(pPr.lineTwip, pPr.lineRule);
   }

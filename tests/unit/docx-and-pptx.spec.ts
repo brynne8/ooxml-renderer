@@ -75,6 +75,24 @@ describe('@ooxml-renderer/docx', () => {
     result.dispose();
     container.remove();
   });
+
+  it('recognizes leading lastRenderedPageBreak hints in paragraphs', async () => {
+    const doc = await parseDocx(readFileSync(join(fixturesDir, 'a.docx')));
+    let hints = 0;
+    const visit = (blocks: typeof doc.blocks): void => {
+      for (const blk of blocks) {
+        if (blk.kind === 'paragraph') {
+          if (blk.pPr.lastRenderedPageBreakBefore) hints += 1;
+        } else if (blk.kind === 'table') {
+          for (const row of blk.rows) {
+            for (const cell of row.cells) visit(cell.blocks);
+          }
+        }
+      }
+    };
+    visit(doc.blocks);
+    expect(hints).toBe(4);
+  });
 });
 
 describe('@ooxml-renderer/pptx', () => {
