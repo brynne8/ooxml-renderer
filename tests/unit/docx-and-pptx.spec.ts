@@ -102,6 +102,24 @@ describe('@ooxml-renderer/pptx', () => {
     container.remove();
   });
 
+  it('maps group child coordinates without scaling absolute text sizes', async () => {
+    const bytes = readFileSync(join(fixturesDir, 'real-pptx/sunzi-review.pptx'));
+    const container = document.createElement('div');
+    const result = await renderPptx(bytes, container, { externalMedia: 'block' });
+    const slide = container.querySelector('.ooxml-pptx-slide[data-slide-index="6"]') as HTMLElement;
+    expect(slide).toBeTruthy();
+    const group = slide.querySelector('.ooxml-pptx-group') as HTMLElement;
+    expect(group).toBeTruthy();
+    const children = Array.from(group.children) as HTMLElement[];
+    expect(children.some((el) => el.style.transform.includes('scale('))).toBe(false);
+    const firstShape = children.find((el) => el.classList.contains('ooxml-pptx-shape'))!;
+    expect(parseFloat(firstShape.style.width)).toBeGreaterThan(300);
+    const span = firstShape.querySelector('.ooxml-pptx-text span') as HTMLElement;
+    expect(span.style.fontSize).toBe('28pt');
+    result.dispose();
+    container.remove();
+  });
+
   it('respects showMasterSp=0 and falls back on unrecognized a14:m OMML', async () => {
     const pptxBytes = await buildSamplePptx({ hideMasterShapes: true, includeUnknownMath: true });
     const container = document.createElement('div');

@@ -420,19 +420,20 @@ function createGroupElement(
   const sx = chW > 0 ? node.transform.width / chW : 1;
   const sy = chH > 0 ? node.transform.height / chH : 1;
 
-  const inner = document.createElement('div');
-  inner.style.position = 'absolute';
-  inner.style.left = '0';
-  inner.style.top = '0';
-  inner.style.width = `${chW}px`;
-  inner.style.height = `${chH}px`;
-  inner.style.transformOrigin = '0 0';
-  inner.style.transform = `scale(${sx}, ${sy}) translate(${-chX}px, ${-chY}px)`;
-
   for (const child of node.children) {
-    renderNodeInto(child, inner, mediaCache, asyncTasks, options);
+    const t = child.transform;
+    const mapped: PptxNode = {
+      ...child,
+      transform: {
+        ...t,
+        x: (t.x - chX) * sx,
+        y: (t.y - chY) * sy,
+        width: t.width * sx,
+        height: t.height * sy,
+      },
+    };
+    renderNodeInto(mapped, wrap, mediaCache, asyncTasks, options);
   }
-  wrap.appendChild(inner);
   return wrap;
 }
 
