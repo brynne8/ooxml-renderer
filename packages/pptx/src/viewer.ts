@@ -28,26 +28,8 @@ export class PptxViewer extends BaseDocumentViewer {
     input: ArrayBuffer | Uint8Array | Blob,
     options: PptxParseOptions & PptxRenderOptions = {},
   ): Promise<PptxRenderResult> {
-    this.destroy();
-    this.rendering = true;
-    this.emit('renderstart', undefined);
-    try {
-      const presentation = await parsePptx(input, options);
+    return this.openDocument(input, options, parsePptx, renderPptxPresentation, (presentation) => {
       this.presentationModel = presentation;
-      const res = await renderPptxPresentation(presentation, this.container, options);
-      this.result = res;
-      this.currentIndex = 0;
-      for (const s of res.surfaces) {
-        this.emit('surfacerendered', { index: s.index, element: s.element });
-      }
-      this.emit('surfacechange', { index: 0 });
-      this.emit('rendercomplete', { surfaceCount: res.surfaces.length });
-      return res;
-    } catch (error) {
-      this.emit('error', { error });
-      throw error;
-    } finally {
-      this.rendering = false;
-    }
+    });
   }
 }

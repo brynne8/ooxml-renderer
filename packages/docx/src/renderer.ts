@@ -23,15 +23,12 @@ import {
   type PaginationBlockDescriptor,
 } from './pagination-policy';
 import {
-  DomOverlayLayer,
-  DomSourceMap,
+  createRenderResultBase,
   loadConfiguredFonts,
-  searchTextEntries,
   type FontFaceConfig,
   type RenderResultBase,
   type SurfaceHandle,
   type TextIndexEntry,
-  type TextSearchOptions,
 } from '@ooxml-renderer/viewer-kit';
 import type {
   DocxBlock,
@@ -1095,22 +1092,15 @@ async function renderDocxDocumentInternal(
     el.textContent = totalPages;
   });
 
-  const sourceMap = new DomSourceMap(wrapper);
-  const overlay = new DomOverlayLayer(wrapper, surfaces);
-
   return {
     format: 'docx',
     document: doc,
-    surfaces,
-    sourceMap,
-    overlay,
-    searchText(query: string | RegExp, searchOptions?: TextSearchOptions) {
-      return searchTextEntries(textEntries, query, searchOptions);
-    },
-    dispose() {
-      overlay.dispose();
-      mediaCache.dispose();
-    },
+    ...createRenderResultBase({
+      surfaces,
+      wrapper,
+      textEntries,
+      dispose: () => mediaCache.dispose(),
+    }),
   };
 }
 

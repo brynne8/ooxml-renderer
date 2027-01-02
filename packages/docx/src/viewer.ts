@@ -28,26 +28,8 @@ export class DocxViewer extends BaseDocumentViewer {
     input: ArrayBuffer | Uint8Array | Blob,
     options: DocxParseOptions & DocxRenderOptions = {},
   ): Promise<DocxRenderResult> {
-    this.destroy();
-    this.rendering = true;
-    this.emit('renderstart', undefined);
-    try {
-      const doc = await parseDocx(input, options);
+    return this.openDocument(input, options, parseDocx, renderDocxDocument, (doc) => {
       this.documentModel = doc;
-      const res = await renderDocxDocument(doc, this.container, options);
-      this.result = res;
-      this.currentIndex = 0;
-      for (const s of res.surfaces) {
-        this.emit('surfacerendered', { index: s.index, element: s.element });
-      }
-      this.emit('surfacechange', { index: 0 });
-      this.emit('rendercomplete', { surfaceCount: res.surfaces.length });
-      return res;
-    } catch (error) {
-      this.emit('error', { error });
-      throw error;
-    } finally {
-      this.rendering = false;
-    }
+    });
   }
 }

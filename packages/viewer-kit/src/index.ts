@@ -5,3 +5,4 @@ export * from './search';
 export * from './fonts';
 export * from './windowed';
 export * from './viewer';
+export * from './result';

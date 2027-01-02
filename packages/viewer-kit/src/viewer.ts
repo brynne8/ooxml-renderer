@@ -80,6 +80,36 @@ export class BaseDocumentViewer extends EventTarget {
     this.dispatchEvent(new CustomEvent(type, { detail }));
   }
 
+  protected async openDocument<TModel, TOptions, TResult extends RenderResultBase>(
+    input: ArrayBuffer | Uint8Array | Blob,
+    options: TOptions,
+    parse: (input: ArrayBuffer | Uint8Array | Blob, options: TOptions) => Promise<TModel>,
+    render: (model: TModel, container: HTMLElement, options: TOptions) => Promise<TResult>,
+    onModel?: (model: TModel) => void,
+  ): Promise<TResult> {
+    this.destroy();
+    this.rendering = true;
+    this.emit('renderstart', undefined);
+    try {
+      const model = await parse(input, options);
+      onModel?.(model);
+      const res = await render(model, this.container, options);
+      this.result = res;
+      this.currentIndex = 0;
+      for (const s of res.surfaces) {
+        this.emit('surfacerendered', { index: s.index, element: s.element });
+      }
+      this.emit('surfacechange', { index: 0 });
+      this.emit('rendercomplete', { surfaceCount: res.surfaces.length });
+      return res;
+    } catch (error) {
+      this.emit('error', { error });
+      throw error;
+    } finally {
+      this.rendering = false;
+    }
+  }
+
   searchText(query: string | RegExp, options?: TextSearchOptions): TextSearchResult[] {
     return this.result?.searchText(query, options) ?? [];
   }

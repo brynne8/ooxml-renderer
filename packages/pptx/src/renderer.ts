@@ -19,16 +19,13 @@ import {
 } from '@ooxml-renderer/drawingml';
 import { renderOmmlToMathElement } from '@ooxml-renderer/omml';
 import {
-  DomOverlayLayer,
-  DomSourceMap,
+  createRenderResultBase,
   loadConfiguredFonts,
-  searchTextEntries,
   type FitMode,
   type FontFaceConfig,
   type RenderResultBase,
   type SurfaceHandle,
   type TextIndexEntry,
-  type TextSearchOptions,
 } from '@ooxml-renderer/viewer-kit';
 import type {
   PptxBackground,
@@ -593,22 +590,15 @@ export async function renderPptxPresentation(
   await Promise.allSettled(asyncTasks);
 
   const textEntries = await buildPptxTextIndex(presentation);
-  const sourceMap = new DomSourceMap(wrapper);
-  const overlay = new DomOverlayLayer(wrapper, surfaces);
-
   return {
     format: 'pptx',
     presentation,
-    surfaces,
-    sourceMap,
-    overlay,
-    searchText(query: string | RegExp, searchOptions?: TextSearchOptions) {
-      return searchTextEntries(textEntries, query, searchOptions);
-    },
-    dispose() {
-      overlay.dispose();
-      mediaCache.dispose();
-    },
+    ...createRenderResultBase({
+      surfaces,
+      wrapper,
+      textEntries,
+      dispose: () => mediaCache.dispose(),
+    }),
   };
 }
 
