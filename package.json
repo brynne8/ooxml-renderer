@@ -12,7 +12,9 @@
     "build:browser": "bun build tests/browser/entry.ts --outdir tests/browser/dist --target browser --sourcemap=external",
     "typecheck": "bunx tsc --noEmit",
     "test": "bun test",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "playground": "bun playground/server.ts",
+    "playground:dev": "bun playground/server.ts --dev"
   },
   "dependencies": {
     "jszip": "^3.10.1"

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OOXML Playground</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app" id="app" data-state="empty">
+      <header class="toolbar" role="toolbar" aria-label="文档工具栏">
+        <div class="toolbar-left">
+          <button
+            type="button"
+            class="icon-btn"
+            id="sidebar-toggle"
+            title="切换页码栏"
+            aria-label="切换页码栏"
+            aria-expanded="false"
+            hidden
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="1.8" />
+              <line x1="6" y1="2.5" x2="6" y2="13.5" />
+            </svg>
+          </button>
+
+          <button type="button" class="brand" id="home-btn" title="返回开始界面">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="3" y="2.5" width="9.5" height="12" rx="1.6" />
+              <rect x="7.5" y="5.5" width="9.5" height="12" rx="1.6" class="brand-front" />
+            </svg>
+            <span class="brand-name">OOXML</span>
+          </button>
+
+          <span class="divider" aria-hidden="true"></span>
+
+          <button type="button" class="btn btn-primary" id="open-btn" title="打开本地文件 (Cmd/Ctrl+O)">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2 5a1.5 1.5 0 0 1 1.5-1.5h2.6l1.3 1.5h5.1A1.5 1.5 0 0 1 14 6.5v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5V5Z" />
+            </svg>
+            <span>打开文件</span>
+          </button>
+
+          <div class="samples-control">
+            <button
+              type="button"
+              class="btn btn-ghost"
+              id="samples-btn"
+              popovertarget="samples-popover"
+              aria-haspopup="menu"
+              aria-expanded="false"
+            >
+              <span>示例</span>
+              <svg viewBox="0 0 16 16" class="chevron" aria-hidden="true">
+                <path d="m4.5 6.2 3.5 3.6 3.5-3.6" />
+              </svg>
+            </button>
+          </div>
+
+          <input
+            type="file"
+            id="file-input"
+            accept=".docx,.pptx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            hidden
+          />
+
+          <div class="doc-meta" id="doc-meta" hidden>
+            <span class="format-badge" id="doc-format"></span>
+            <span class="doc-name" id="doc-name"></span>
+            <span class="doc-stats" id="doc-stats"></span>
+          </div>
+        </div>
+
+        <div class="toolbar-right" id="doc-controls" hidden>
+          <div class="search-box" id="search-box">
+            <svg viewBox="0 0 16 16" class="search-icon" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.2" />
+              <path d="m10.2 10.2 3 3" />
+            </svg>
+            <input
+              type="search"
+              id="search-input"
+              placeholder="搜索文档…"
+              aria-label="搜索文档"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <span class="search-count" id="search-count" aria-live="polite"></span>
+            <div class="search-nav" id="search-nav" hidden>
+              <button type="button" class="icon-btn icon-btn-sm" id="search-prev" title="上一处 (Shift+Enter)" aria-label="上一处">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 9.8 3.5-3.6 3.5 3.6" /></svg>
+              </button>
+              <button type="button" class="icon-btn icon-btn-sm" id="search-next" title="下一处 (Enter)" aria-label="下一处">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.2 3.5 3.6 3.5-3.6" /></svg>
+              </button>
+            </div>
+          </div>
+
+          <span class="divider" aria-hidden="true"></span>
+
+          <div class="pager" aria-label="页码导航">
+            <button type="button" class="icon-btn" id="page-prev" title="上一页 (←)" aria-label="上一页">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m9.8 4.2-3.6 3.8 3.6 3.8" /></svg>
+            </button>
+            <div class="page-indicator">
+              <input
+                type="number"
+                id="page-input"
+                min="1"
+                value="1"
+                aria-label="当前页码"
+                inputmode="numeric"
+              />
+              <span class="page-sep">/</span>
+              <span id="page-total">1</span>
+            </div>
+            <button type="button" class="icon-btn" id="page-next" title="下一页 (→)" aria-label="下一页">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6.2 4.2 3.6 3.8-3.6 3.8" /></svg>
+            </button>
+          </div>
+
+          <span class="divider" aria-hidden="true"></span>
+
+          <div class="zoom-group" aria-label="缩放控制">
+            <button type="button" class="icon-btn" id="zoom-out" title="缩小" aria-label="缩小">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 8h8" /></svg>
+            </button>
+            <button type="button" class="zoom-readout" id="zoom-reset" title="切换适应宽度 / 100%">100%</button>
+            <button type="button" class="icon-btn" id="zoom-in" title="放大" aria-label="放大">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v8M4 8h8" /></svg>
+            </button>
+            <button type="button" class="btn btn-ghost btn-fit" id="fit-btn" title="适应窗口宽度">适应</button>
+          </div>
+        </div>
+      </header>
+
+      <div id="samples-popover" class="samples-popover" popover="auto" role="menu" aria-label="内置示例">
+        <div class="popover-section">
+          <div class="popover-heading">DOCX 文档</div>
+          <div class="sample-list" id="sample-list-docx"></div>
+        </div>
+        <div class="popover-divider"></div>
+        <div class="popover-section">
+          <div class="popover-heading">PPTX 演示文稿</div>
+          <div class="sample-list" id="sample-list-pptx"></div>
+        </div>
+      </div>
+
+      <div class="workspace">
+        <aside class="sidebar" id="sidebar" aria-label="页面导航" hidden>
+          <div class="sidebar-head">
+            <span id="sidebar-title">页面</span>
+            <span class="sidebar-count" id="sidebar-count">0</span>
+          </div>
+          <nav class="outline-list" id="outline-list"></nav>
+        </aside>
+
+        <main class="stage" id="stage" tabindex="-1">
+          <section class="empty-view" id="empty-view" aria-label="打开文件">
+            <div class="drop-surface" id="drop-surface">
+              <div class="drop-icon" aria-hidden="true">
+                <svg viewBox="0 0 36 36">
+                  <rect x="6" y="4.5" width="16" height="21" rx="2.5" />
+                  <rect x="14" y="10.5" width="16" height="21" rx="2.5" class="drop-front" />
+                  <path d="M22 17.5v7.5M18.8 20.8 22 17.5l3.2 3.3" class="drop-arrow" />
+                </svg>
+              </div>
+              <h1 class="empty-title">拖放 DOCX 或 PPTX 文件到此处</h1>
+              <p class="empty-desc">文件仅在浏览器本地解析渲染，不会上传到服务器。</p>
+              <div class="empty-actions">
+                <button type="button" class="btn btn-primary btn-lg" id="empty-open-btn">
+                  选择本地文件
+                </button>
+              </div>
+              <div class="featured-samples" id="featured-samples" hidden>
+                <div class="featured-label">或打开仓库内置示例</div>
+                <div class="featured-grid" id="featured-grid"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="loading-view" id="loading-view" aria-live="polite" hidden>
+            <div class="loading-card">
+              <div class="loading-spinner" aria-hidden="true"></div>
+              <div class="loading-text" id="loading-text">正在解析文档…</div>
+              <div class="loading-sub" id="loading-sub"></div>
+            </div>
+          </section>
+
+          <section class="error-view" id="error-view" role="alert" hidden>
+            <div class="error-card">
+              <div class="error-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 8v5M12 16h.01" />
+                </svg>
+              </div>
+              <h2 class="error-title" id="error-title">无法预览此文件</h2>
+              <p class="error-message" id="error-message"></p>
+              <div class="error-actions">
+                <button type="button" class="btn btn-primary" id="error-open-btn">选择其他文件</button>
+                <button type="button" class="btn btn-ghost" id="error-back-btn">返回</button>
+              </div>
+            </div>
+          </section>
+
+          <div class="viewport" id="viewport" hidden>
+            <div class="render-root" id="render-root"></div>
+          </div>
+        </main>
+      </div>
+
+      <div class="drag-overlay" id="drag-overlay" aria-hidden="true" hidden>
+        <div class="drag-overlay-box">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 15.5V5.5M8 9.5l4-4 4 4" />
+            <path d="M4.5 15.5v2.5a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2.5" />
+          </svg>
+          <span>松开以预览文件</span>
+        </div>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
