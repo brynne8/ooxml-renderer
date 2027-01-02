@@ -4,6 +4,8 @@
  * to preserve empirical Word page-break and vertical-spacing accuracy.
  */
 
+import { hasEastAsianText, normalizeFontFamily } from '@ooxml-renderer/drawingml';
+
 const PROBE_PX = 1024;
 const CEIL_EPSILON = 1e-4;
 
@@ -30,18 +32,19 @@ const WORD_CELL_EM: Record<string, WordCellEm> = {
 
 export const GENERIC_EAST_ASIA_FONTS = ['宋体', 'SimSun'];
 
-const CJK_TEXT =
-  /[\u2E80-\u9FFF\u3000-\u303F\u31C0-\u31EF\u3200-\u32FF\uFE10-\uFE4F\uFF00-\uFFEF\u{20000}-\u{2FA1F}]/u;
+const WORD_CELL_EM_NORMALIZED = new Map(
+  Object.entries(WORD_CELL_EM).map(([name, value]) => [normalizeFontFamily(name), value]),
+);
 
 function cellEmPerEm(name: string, bold: boolean): number | undefined {
-  const cell = WORD_CELL_EM[name.trim().replace(/^["']|["']$/g, '').toLowerCase()];
+  const cell = WORD_CELL_EM_NORMALIZED.get(normalizeFontFamily(name));
   if (cell === undefined) return undefined;
   return typeof cell === 'number' ? cell : bold ? cell.bold : cell.normal;
 }
 
 function isGenericEastAsiaFont(name: string): boolean {
-  const lower = name.trim().replace(/^["']|["']$/g, '').toLowerCase();
-  return GENERIC_EAST_ASIA_FONTS.some((f) => f.toLowerCase() === lower);
+  const lower = normalizeFontFamily(name);
+  return GENERIC_EAST_ASIA_FONTS.some((f) => normalizeFontFamily(f) === lower);
 }
 
 /** Word's cell height in em for the first non-generic family in a CSS stack. */
@@ -68,10 +71,6 @@ export function eastAsiaCellEmPerEm(
     if (cell !== undefined) return cell;
   }
   return undefined;
-}
-
-export function hasEastAsianText(text: string): boolean {
-  return CJK_TEXT.test(text);
 }
 
 export interface FontMetricRatios {

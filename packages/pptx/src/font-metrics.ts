@@ -7,6 +7,8 @@
  * that PDF. Glyphs themselves are never scaled.
  */
 
+import { normalizeFontFamily } from '@ooxml-renderer/drawingml';
+
 export const DEFAULT_PPTX_LINE_HEIGHT_EM = 1.2;
 
 const BASELINE_SHIFT_EM: Readonly<Record<string, number>> = {
@@ -16,17 +18,8 @@ const BASELINE_SHIFT_EM: Readonly<Record<string, number>> = {
   stliti: 0.03,
 };
 
-function normalizeName(name: string): string {
-  return name
-    .trim()
-    .replace(/^["']|["']$/g, '')
-    .toLowerCase()
-    .replace(/[-_]+/g, ' ')
-    .replace(/\s+/g, ' ');
-}
-
 /** Calibrated baseline shift in em for a declared font family (0 when none needed). */
 export function pptxBaselineShiftEm(fontFamily: string | undefined): number {
   if (!fontFamily) return 0;
-  return BASELINE_SHIFT_EM[normalizeName(fontFamily)] ?? 0;
+  return BASELINE_SHIFT_EM[normalizeFontFamily(fontFamily)] ?? 0;
 }

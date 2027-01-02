@@ -78,20 +78,33 @@ const FONT_FAMILY_ALIASES: Record<string, readonly string[]> = {
   stliti: ['STLiti', '隶书', '报隶-简', 'Baoli SC', '隶变-简', 'Libian SC', 'LiSu', '楷体', 'Kaiti SC', 'serif'],
 };
 
-function normalizeFamily(name: string): string {
-  return name.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+export function normalizeFontFamily(name: string): string {
+  return name
+    .trim()
+    .replace(/^['"]|['"]$/g, '')
+    .toLowerCase()
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
+const CJK_TEXT =
+  /[\u2E80-\u9FFF\u3000-\u303F\u31C0-\u31EF\u3200-\u32FF\uFE10-\uFE4F\uFF00-\uFFEF\u{20000}-\u{2FA1F}]/u;
+
+export function hasEastAsianText(text: string): boolean {
+  return CJK_TEXT.test(text);
 }
 
 function cssFontFamilyToken(fontFamily: string): string {
-  const normalized = normalizeFamily(fontFamily);
+  const normalized = normalizeFontFamily(fontFamily);
   if (CSS_GENERIC_FONT_FAMILIES.has(normalized)) return normalized;
   return `"${fontFamily.trim().replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
-export function scriptFromLanguage(lang: string): string | undefined {
+export function scriptFromLanguage(lang: string | undefined): string | undefined {
+  if (!lang) return undefined;
   const normalized = lang.toLowerCase();
   if (normalized.startsWith('zh')) {
-    return /-(tw|hk|mo)\b/.test(normalized) ? 'Hant' : 'Hans';
+    return /-(tw|hk|mo)\b/.test(normalized) || normalized.includes('hant') ? 'Hant' : 'Hans';
   }
   if (normalized.startsWith('ja')) return 'Jpan';
   if (normalized.startsWith('ko')) return 'Hang';
@@ -125,20 +138,20 @@ export function resolveScriptFont(
 }
 
 export function expandFontFamilyAliases(fontFamily: string): readonly string[] {
-  const normalized = normalizeFamily(fontFamily);
+  const normalized = normalizeFontFamily(fontFamily);
   return FONT_FAMILY_ALIASES[normalized] ?? [fontFamily.trim()];
 }
 
 export function cssFontFamilyStack(fontFamily: string | readonly string[]): string {
   const inputs = Array.isArray(fontFamily) ? fontFamily : [fontFamily];
   const baseFonts = inputs.flatMap((f) => expandFontFamilyAliases(f));
-  const needsCjk = baseFonts.some((font) => CJK_FONT_FAMILY_ALIAS_KEYS.has(normalizeFamily(font)));
+  const needsCjk = baseFonts.some((font) => CJK_FONT_FAMILY_ALIAS_KEYS.has(normalizeFontFamily(font)));
   const combined = needsCjk ? [...baseFonts, ...CJK_SANS_FALLBACKS] : baseFonts;
 
   const seen = new Set<string>();
   const unique: string[] = [];
   for (const font of combined) {
-    const key = normalizeFamily(font);
+    const key = normalizeFontFamily(font);
     if (!font || seen.has(key)) continue;
     seen.add(key);
     unique.push(font);

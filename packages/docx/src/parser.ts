@@ -28,7 +28,8 @@ import {
   parsePresetAdjustments,
   resolveDrawingColorCss,
   resolveSchemeColorHex,
-  resolveThemeFontToken,
+  resolveWordThemeFont,
+  scriptFromLanguage,
   type DrawingFill,
   type DrawingStroke,
   type DrawingTheme,
@@ -103,37 +104,6 @@ function normalizeHex(raw: string | undefined, theme?: DrawingTheme, themeColor?
     if (resolved) return `#${resolved}`;
   }
   return undefined;
-}
-
-const WORD_THEME_FONT_MAP: Record<string, string> = {
-  majorHAnsi: '+mj-lt',
-  minorHAnsi: '+mn-lt',
-  majorAscii: '+mj-lt',
-  minorAscii: '+mn-lt',
-  majorEastAsia: '+mj-ea',
-  minorEastAsia: '+mn-ea',
-  majorBidi: '+mj-cs',
-  minorBidi: '+mn-cs',
-};
-
-function langToEastAsiaScript(lang: string | undefined): string | undefined {
-  if (!lang) return undefined;
-  const lower = lang.toLowerCase();
-  if (lower.startsWith('ja')) return 'Jpan';
-  if (lower.startsWith('ko')) return 'Hang';
-  if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-mo' || lower.includes('hant')) return 'Hant';
-  if (lower.startsWith('zh')) return 'Hans';
-  return undefined;
-}
-
-function resolveWordThemeFont(
-  token: string | undefined,
-  theme: DrawingTheme,
-  eastAsiaScript?: string,
-): string | undefined {
-  if (!token) return undefined;
-  const mapped = WORD_THEME_FONT_MAP[token] ?? token;
-  return resolveThemeFontToken(mapped, theme, eastAsiaScript);
 }
 
 function parseRunProps(
@@ -1080,7 +1050,7 @@ export async function parseDocx(
     ? resolveRelationshipTarget(documentPath, settingsRel.target)
     : 'word/settings.xml';
   const settingsXml = await pkg.readXml(settingsPath);
-  const eastAsiaScript = langToEastAsiaScript(
+  const eastAsiaScript = scriptFromLanguage(
     settingsXml?.child('themeFontLang').attr('w:eastAsia'),
   );
 

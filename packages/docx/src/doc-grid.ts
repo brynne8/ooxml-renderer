@@ -3,7 +3,7 @@
  * Ported directly from docx-renderer (src/rendering/dom/styles/paragraph-spacing.ts).
  */
 
-import { hasEastAsianText } from './gdi-line-height';
+import { hasEastAsianText } from '@ooxml-renderer/drawingml';
 
 export type DocGridType = 'default' | 'lines' | 'linesAndChars' | 'snapToChars';
 

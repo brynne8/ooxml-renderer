@@ -110,3 +110,24 @@ export function resolveThemeFontToken(
   }
   return entry.latin || undefined;
 }
+
+const WORD_THEME_FONT_MAP: Record<string, string> = {
+  majorHAnsi: '+mj-lt',
+  minorHAnsi: '+mn-lt',
+  majorAscii: '+mj-lt',
+  minorAscii: '+mn-lt',
+  majorEastAsia: '+mj-ea',
+  minorEastAsia: '+mn-ea',
+  majorBidi: '+mj-cs',
+  minorBidi: '+mn-cs',
+};
+
+/** Resolve WordprocessingML theme font attributes (e.g. `minorHAnsi`) through the shared theme. */
+export function resolveWordThemeFont(
+  token: string | undefined,
+  theme: DrawingTheme,
+  eastAsiaScript?: string,
+): string | undefined {
+  if (!token) return undefined;
+  return resolveThemeFontToken(WORD_THEME_FONT_MAP[token] ?? token, theme, eastAsiaScript);
+}
