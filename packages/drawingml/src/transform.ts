@@ -46,7 +46,11 @@ export function parseTransform2D(xfrm: SafeXmlNode): BoxTransform2D | null {
   };
 }
 
-export function formatCssTransform(tx: Pick<BoxTransform2D, 'rotationDeg' | 'flipH' | 'flipV'>): string {
+export function formatCssTransform(tx: {
+  rotationDeg?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+}): string {
   const parts: string[] = [];
   if (tx.rotationDeg) parts.push(`rotate(${tx.rotationDeg}deg)`);
   if (tx.flipH || tx.flipV) {

@@ -3,7 +3,13 @@
  */
 
 import { MediaUrlCache, type ExternalMediaPolicy } from '@ooxml-renderer/core';
-import { cssFontFamilyStack, renderDrawingShapeSvg } from '@ooxml-renderer/drawingml';
+import {
+  applySrcRectCrop,
+  attachImageSource,
+  cssFontFamilyStack,
+  formatCssTransform,
+  renderDrawingShapeSvg,
+} from '@ooxml-renderer/drawingml';
 import { renderOmmlToMathElement } from '@ooxml-renderer/omml';
 import { computeWordLineHeightPx } from './gdi-line-height';
 import { computeAutoParagraphMarginsPt, computeDocGridLineHeightPx } from './doc-grid';
@@ -238,134 +244,58 @@ function renderInlineSync(
 
       // Apply OOXML a:srcRect cropping using scaled image inside an overflow:hidden frame
       // (matching Word's exact crop behavior rather than leaving transparent inset margins).
-      const hasCrop =
+      const hasCrop = Boolean(
         item.srcRect &&
-        (item.srcRect.l !== 0 ||
-          item.srcRect.t !== 0 ||
-          item.srcRect.r !== 0 ||
-          item.srcRect.b !== 0);
+          (item.srcRect.l !== 0 ||
+            item.srcRect.t !== 0 ||
+            item.srcRect.r !== 0 ||
+            item.srcRect.b !== 0),
+      );
 
       // Only wrap in a crop frame when a:srcRect actually clips the image;
       // unwrapped <img> avoids extra inline-block strut height in paragraphs.
+      let target: HTMLElement;
       if (!hasCrop) {
         img.style.display = 'inline-block';
         img.style.width = `${item.widthPx}px`;
         img.style.height = `${item.heightPx}px`;
         img.style.verticalAlign = 'bottom';
-        const txParts: string[] = [];
-        if (item.rotationDeg) txParts.push(`rotate(${item.rotationDeg}deg)`);
-        if (item.flipH || item.flipV) {
-          txParts.push(`scale(${item.flipH ? -1 : 1}, ${item.flipV ? -1 : 1})`);
-        }
-        if (txParts.length > 0) {
-          img.style.transform = txParts.join(' ');
-          img.style.transformOrigin = 'center center';
-        }
-        if (item.floating && (item.wrapMode === 'square' || item.wrapMode === 'tight')) {
-          img.style.float = (item.posXPx ?? 0) > 150 ? 'right' : 'left';
-          img.style.margin = (item.posXPx ?? 0) > 150 ? '0 0 8px 12px' : '0 12px 8px 0';
-        } else if (item.floating && (item.posXPx !== undefined || item.posYPx !== undefined)) {
-          img.style.position = 'absolute';
-          img.style.left = `${item.posXPx ?? 0}px`;
-          img.style.top = `${item.posYPx ?? 0}px`;
-          img.style.zIndex = item.behindDoc ? '0' : '2';
-          img.style.pointerEvents = 'none';
-        }
-        if (item.externalUrl) {
-          const allowed = mediaCache.resolveExternal(item.externalUrl, {
-            externalMedia: options.externalMedia,
-          });
-          if (!allowed) return document.createTextNode('');
-          img.src = allowed;
-        } else if (item.packagePath) {
-          asyncTasks.push(
-            mediaCache
-              .resolvePackageMedia(item.packagePath, {
-                signal: options.signal,
-                externalMedia: options.externalMedia,
-              })
-              .then(async (url) => {
-                if (url && !options.signal?.aborted) {
-                  img.src = url;
-                  if (typeof img.decode === 'function') {
-                    try {
-                      await img.decode();
-                    } catch {}
-                  }
-                }
-              }),
-          );
-        }
-        return img;
+        target = img;
+      } else {
+        const frame = document.createElement('span');
+        frame.className = 'ooxml-docx-image-frame';
+        frame.style.display = 'inline-block';
+        frame.style.lineHeight = '0';
+        frame.style.verticalAlign = 'bottom';
+        frame.style.overflow = 'hidden';
+        frame.style.position = 'relative';
+        frame.style.width = `${item.widthPx}px`;
+        frame.style.height = `${item.heightPx}px`;
+        if (item.srcRect) applySrcRectCrop(img, item.srcRect);
+        frame.appendChild(img);
+        target = frame;
       }
 
-      const frame = document.createElement('span');
-      frame.className = 'ooxml-docx-image-frame';
-      frame.style.display = 'inline-block';
-      frame.style.lineHeight = '0';
-      frame.style.verticalAlign = 'bottom';
-      frame.style.overflow = 'hidden';
-      frame.style.position = 'relative';
-      frame.style.width = `${item.widthPx}px`;
-      frame.style.height = `${item.heightPx}px`;
-
-      if (hasCrop && item.srcRect) {
-        const visW = Math.max(0.01, 1 - item.srcRect.l - item.srcRect.r);
-        const visH = Math.max(0.01, 1 - item.srcRect.t - item.srcRect.b);
-        img.style.position = 'absolute';
-        img.style.width = `${(1 / visW) * 100}%`;
-        img.style.height = `${(1 / visH) * 100}%`;
-        img.style.left = `${(-item.srcRect.l / visW) * 100}%`;
-        img.style.top = `${(-item.srcRect.t / visH) * 100}%`;
-      }
-
-      const txParts: string[] = [];
-      if (item.rotationDeg) txParts.push(`rotate(${item.rotationDeg}deg)`);
-      if (item.flipH || item.flipV) {
-        txParts.push(`scale(${item.flipH ? -1 : 1}, ${item.flipV ? -1 : 1})`);
-      }
-      if (txParts.length > 0) {
-        frame.style.transform = txParts.join(' ');
-        frame.style.transformOrigin = 'center center';
+      const transform = formatCssTransform(item);
+      if (transform) {
+        target.style.transform = transform;
+        target.style.transformOrigin = 'center center';
       }
 
       if (item.floating && (item.wrapMode === 'square' || item.wrapMode === 'tight')) {
-        frame.style.float = (item.posXPx ?? 0) > 150 ? 'right' : 'left';
-        frame.style.margin = (item.posXPx ?? 0) > 150 ? '0 0 8px 12px' : '0 12px 8px 0';
+        target.style.float = (item.posXPx ?? 0) > 150 ? 'right' : 'left';
+        target.style.margin = (item.posXPx ?? 0) > 150 ? '0 0 8px 12px' : '0 12px 8px 0';
       } else if (item.floating && (item.posXPx !== undefined || item.posYPx !== undefined)) {
-        frame.style.position = 'absolute';
-        frame.style.left = `${item.posXPx ?? 0}px`;
-        frame.style.top = `${item.posYPx ?? 0}px`;
-        frame.style.zIndex = item.behindDoc ? '0' : '2';
-        frame.style.pointerEvents = 'none';
+        target.style.position = 'absolute';
+        target.style.left = `${item.posXPx ?? 0}px`;
+        target.style.top = `${item.posYPx ?? 0}px`;
+        target.style.zIndex = item.behindDoc ? '0' : '2';
+        target.style.pointerEvents = 'none';
       }
-      if (item.externalUrl) {
-        const allowed = mediaCache.resolveExternal(item.externalUrl, {
-          externalMedia: options.externalMedia,
-        });
-        if (!allowed) return document.createTextNode('');
-        img.src = allowed;
-      } else if (item.packagePath) {
-        asyncTasks.push(
-          mediaCache
-            .resolvePackageMedia(item.packagePath, {
-              signal: options.signal,
-              externalMedia: options.externalMedia,
-            })
-            .then(async (url) => {
-              if (url && !options.signal?.aborted) {
-                img.src = url;
-                if (typeof img.decode === 'function') {
-                  try {
-                    await img.decode();
-                  } catch {}
-                }
-              }
-            }),
-        );
-      }
-      frame.appendChild(img);
-      return frame;
+
+      const status = attachImageSource(img, item, mediaCache, options, asyncTasks);
+      if (status === 'blocked') return document.createTextNode('');
+      return target;
     }
     case 'shape': {
       const wrapper = document.createElement('span');

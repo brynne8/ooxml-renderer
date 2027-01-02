@@ -21,6 +21,7 @@ import {
 import {
   createDefaultTheme,
   customGeometryToSvgPaths,
+  parseBlipFill,
   parseDrawingFill,
   parseDrawingStroke,
   parseDrawingTheme,
@@ -529,23 +530,10 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
   const graphicData = container.path('graphic', 'graphicData');
   const pic = graphicData.child('pic');
   if (pic.exists) {
-    const blipFill = pic.child('blipFill');
-    const blip = blipFill.child('blip');
-    const embedId = blip.attr('r:embed');
-    const linkId = blip.attr('r:link');
-    const relId = embedId ?? linkId;
+    const { relId, srcRect } = parseBlipFill(pic.child('blipFill'));
     const rel = relId ? ctx.rels.get(relId) : undefined;
     if (!rel) return null;
     const alt = pic.path('nvPicPr', 'cNvPr').attr('descr');
-    const sr = blipFill.child('srcRect');
-    const srcRect = sr.exists
-      ? {
-          l: pctToDecimal(sr.numAttr('l') ?? 0),
-          t: pctToDecimal(sr.numAttr('t') ?? 0),
-          r: pctToDecimal(sr.numAttr('r') ?? 0),
-          b: pctToDecimal(sr.numAttr('b') ?? 0),
-        }
-      : undefined;
     const xfrm = pic.path('spPr', 'xfrm');
     const rotRaw = xfrm.exists ? (xfrm.numAttr('rot') ?? 0) : 0;
     const rotationDeg = rotRaw ? rotRaw / 60000 : undefined;

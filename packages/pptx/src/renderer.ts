@@ -9,6 +9,8 @@ import {
   type ExternalMediaPolicy,
 } from '@ooxml-renderer/core';
 import {
+  applySrcRectCrop,
+  attachImageSource,
   cssFontFamilyStack,
   fillToCssBackground,
   formatCssTransform,
@@ -301,40 +303,18 @@ function createPicElement(
   img.style.objectFit = 'fill';
   if (node.alt) img.alt = node.alt;
 
-  if (node.srcRect) {
-    const { l, t, r, b } = node.srcRect;
-    const visibleW = Math.max(0.0001, 1 - l - r);
-    const visibleH = Math.max(0.0001, 1 - t - b);
-    // Crop the source rect and stretch the visible region to fill the frame.
-    img.style.position = 'absolute';
-    img.style.width = `${100 / visibleW}%`;
-    img.style.height = `${100 / visibleH}%`;
-    img.style.maxWidth = 'none';
-    img.style.maxHeight = 'none';
-    img.style.left = `${(-l / visibleW) * 100}%`;
-    img.style.top = `${(-t / visibleH) * 100}%`;
-  }
+  if (node.srcRect) applySrcRectCrop(img, node.srcRect);
 
-  if (node.externalUrl) {
-    const safeUrl = mediaCache.resolveExternal(node.externalUrl, {
-      externalMedia: options.externalMedia,
-    });
-    if (!safeUrl) {
-      wrap.style.display = 'none';
-      return wrap;
-    }
-    img.src = safeUrl;
-  } else if (node.packagePath) {
-    asyncTasks.push(
-      mediaCache
-        .resolvePackageMedia(node.packagePath, {
-          signal: options.signal,
-          externalMedia: options.externalMedia,
-        })
-        .then((url) => {
-          if (url && !options.signal?.aborted) img.src = url;
-        }),
-    );
+  const status = attachImageSource(
+    img,
+    node,
+    mediaCache,
+    { signal: options.signal, externalMedia: options.externalMedia, decodeImage: false },
+    asyncTasks,
+  );
+  if (status === 'blocked') {
+    wrap.style.display = 'none';
+    return wrap;
   }
 
   wrap.appendChild(img);

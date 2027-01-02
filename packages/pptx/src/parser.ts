@@ -21,6 +21,7 @@ import {
 import {
   createDefaultTheme,
   customGeometryToSvgPaths,
+  parseBlipFill,
   parseDrawingFill,
   parseDrawingStroke,
   parseDrawingTheme,
@@ -593,19 +594,8 @@ function parsePicNode(node: SafeXmlNode, index: number, ctx: NodeParseContext): 
   const transform = parseTransform2D(spPr.child('xfrm'));
   if (!transform) return null;
 
-  const blipFill = node.child('blipFill');
-  const blip = blipFill.child('blip');
-  const relId = blip.attr('r:embed') ?? blip.attr('r:link');
+  const { relId, srcRect } = parseBlipFill(node.child('blipFill'));
   const rel = relId ? ctx.rels.get(relId) : undefined;
-  const sr = blipFill.child('srcRect');
-  const srcRect = sr.exists
-    ? {
-        l: pctToDecimal(sr.numAttr('l') ?? 0),
-        t: pctToDecimal(sr.numAttr('t') ?? 0),
-        r: pctToDecimal(sr.numAttr('r') ?? 0),
-        b: pctToDecimal(sr.numAttr('b') ?? 0),
-      }
-    : undefined;
 
   return {
     kind: 'pic',
