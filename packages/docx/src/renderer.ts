@@ -52,20 +52,33 @@ export interface DocxRenderResult extends RenderResultBase {
   document: DocxDocument;
 }
 
-function applyRunStyle(el: HTMLElement, style: DocxRunStyle, lineMultiple?: number, text?: string): void {
-  if (style.fontFamily || style.eastAsiaFont) {
-    const list = [style.fontFamily, style.eastAsiaFont].filter((f): f is string => Boolean(f));
-    el.style.fontFamily = cssFontFamilyStack(list);
+function expandedFontStack(style: DocxRunStyle): string | undefined {
+  if (!style.fontFamily && !style.eastAsiaFont) return undefined;
+  const list = [style.fontFamily, style.eastAsiaFont].filter((f): f is string => Boolean(f));
+  return list.length > 0 ? cssFontFamilyStack(list) : undefined;
+}
+
+function applyRunStyle(
+  el: HTMLElement,
+  style: DocxRunStyle,
+  lineMultiple?: number,
+  text?: string,
+  skipLineHeight = false,
+): void {
+  const stack = expandedFontStack(style);
+  if (stack) {
+    el.style.fontFamily = stack;
   }
   if (style.fontSizePt) {
     el.style.fontSize = `${style.fontSizePt}pt`;
-    if (lineMultiple === undefined) {
+    if (!skipLineHeight) {
       const px = computeWordLineHeightPx({
-        fontFamily: el.style.fontFamily || undefined,
+        fontFamily: stack,
         eastAsiaFont: style.eastAsiaFont,
         fontSizePx: style.fontSizePt * (4 / 3),
         fontWeight: style.bold ? 'bold' : 'normal',
         fontStyle: style.italic ? 'italic' : 'normal',
+        multiple: lineMultiple,
         text,
       });
       if (px !== null) el.style.lineHeight = `${px}px`;
@@ -121,6 +134,8 @@ function renderInlineSync(
   options: DocxRenderOptions,
   pageNumber = 1,
   dotLeaderTab = false,
+  runLineMultiple?: number,
+  skipRunLineHeight = false,
 ): Node {
   switch (item.kind) {
     case 'text': {
@@ -132,7 +147,7 @@ function renderInlineSync(
             : 'span';
       const span = document.createElement(tag);
       span.textContent = item.text;
-      applyRunStyle(span, item.style, undefined, item.text);
+      applyRunStyle(span, item.style, runLineMultiple, item.text, skipRunLineHeight);
       return span;
     }
     case 'field': {
@@ -140,14 +155,14 @@ function renderInlineSync(
       span.className = 'ooxml-docx-field';
       span.dataset.field = item.fieldName;
       span.textContent = item.fieldName === 'PAGE' ? String(pageNumber) : item.fallbackText;
-      applyRunStyle(span, item.style, undefined, span.textContent);
+      applyRunStyle(span, item.style, runLineMultiple, span.textContent, skipRunLineHeight);
       return span;
     }
     case 'deleted': {
       if (!options.renderChanges) return document.createTextNode('');
       const del = document.createElement('del');
       del.textContent = item.text;
-      applyRunStyle(del, item.style);
+      applyRunStyle(del, item.style, runLineMultiple, item.text, skipRunLineHeight);
       del.style.color = '#dc2626';
       del.style.textDecoration = 'line-through';
       return del;
@@ -195,7 +210,18 @@ function renderInlineSync(
         a.target = '_blank';
       }
       for (const child of item.children) {
-        a.appendChild(renderInlineSync(child, mediaCache, asyncTasks, options, pageNumber, dotLeaderTab));
+        a.appendChild(
+          renderInlineSync(
+            child,
+            mediaCache,
+            asyncTasks,
+            options,
+            pageNumber,
+            dotLeaderTab,
+            runLineMultiple,
+            skipRunLineHeight,
+          ),
+        );
       }
       return a;
     }
@@ -402,13 +428,17 @@ function renderParagraph(
     el.style.position = 'relative';
   }
   if (p.pPr.alignment) el.style.textAlign = p.pPr.alignment;
+  // Before-spacing uses paddingTop (additive between siblings, matching Word).
+  // After-spacing uses marginBottom so Word's discarded trailing space at page
+  // bottoms can be zeroed via :last-child without inflating overflow measurements.
   if (p.pPr.spaceBeforePt !== undefined) el.style.paddingTop = `${p.pPr.spaceBeforePt}pt`;
-  if (p.pPr.spaceAfterPt !== undefined) el.style.paddingBottom = `${p.pPr.spaceAfterPt}pt`;
+  if (p.pPr.spaceAfterPt !== undefined) el.style.marginBottom = `${p.pPr.spaceAfterPt}pt`;
   if (p.pPr.beforeAutospacing || p.pPr.afterAutospacing) {
+    const firstRunFontSize = p.inlines.find((it) => it.kind === 'text')?.style.fontSizePt;
     const auto = computeAutoParagraphMarginsPt({
       beforeAutospacing: p.pPr.beforeAutospacing,
       afterAutospacing: p.pPr.afterAutospacing,
-      fontSizePt: p.rPr.fontSizePt,
+      fontSizePt: firstRunFontSize ?? p.rPr.fontSizePt,
     });
     // Word's HTML-style auto spacing uses collapsible margins, replacing explicit padding.
     if (auto.marginTopPt !== undefined) {
@@ -421,61 +451,123 @@ function renderParagraph(
     }
   }
   const pText = collectInlineText(p.inlines);
+  const pFontStack = expandedFontStack(p.rPr);
+  const firstRunStyle = p.inlines.find((it) => it.kind === 'text')?.style;
+  const effectiveFontSizePt = p.rPr.fontSizePt ?? firstRunStyle?.fontSizePt;
+  const effectiveRule = p.pPr.lineRule ?? 'auto';
+  const snapToGrid = p.pPr.snapToGrid ?? true;
+  const hasActiveDocGrid = Boolean(
+    section?.docGrid &&
+      snapToGrid &&
+      (section.docGrid.type === 'lines' ||
+        section.docGrid.type === 'linesAndChars' ||
+        section.docGrid.type === 'snapToChars'),
+  );
+  let hasResolvedLineHeight = false;
+  let runLineMultiple: number | undefined;
+  let skipRunLineHeight = false;
+
   if (p.pPr.lineHeight !== undefined) {
-    if (typeof p.pPr.lineHeight === 'number' && p.rPr.fontSizePt) {
-      const px = computeWordLineHeightPx({
-        fontFamily: p.rPr.fontFamily,
-        eastAsiaFont: p.rPr.eastAsiaFont,
-        fontSizePx: p.rPr.fontSizePt * (4 / 3),
-        fontWeight: p.rPr.bold ? 'bold' : 'normal',
-        multiple: p.pPr.lineHeight,
-        text: pText,
-      });
-      const snapped = computeDocGridLineHeightPx({
-        docGrid: section?.docGrid,
-        snapToGrid: p.pPr.snapToGrid ?? true,
-        lineRule: p.pPr.lineRule,
-        multiple: p.pPr.lineHeight,
-        hasOwnLineRule: p.pPr.hasOwnLineRule ?? false,
-        naturalLineHeightPx: px ?? p.rPr.fontSizePt * (4 / 3) * 1.2,
-        text: pText,
-      });
-      const finalPx = snapped ?? px;
-      el.style.lineHeight = finalPx !== null ? `${finalPx}px` : String(p.pPr.lineHeight);
+    if (typeof p.pPr.lineHeight === 'number') {
+      runLineMultiple = p.pPr.lineHeight;
+      if (effectiveFontSizePt) {
+        // Pass unmultiplied single-line height into computeDocGridLineHeightPx so
+        // docGrid never double-multiplies the paragraph's line multiple.
+        const singlePx = computeWordLineHeightPx({
+          fontFamily: pFontStack,
+          eastAsiaFont: p.rPr.eastAsiaFont,
+          fontSizePx: effectiveFontSizePt * (4 / 3),
+          fontWeight: p.rPr.bold ? 'bold' : 'normal',
+          fontStyle: p.rPr.italic ? 'italic' : 'normal',
+          multiple: 1,
+          text: pText,
+        });
+        const naturalSinglePx = singlePx ?? effectiveFontSizePt * (4 / 3) * 1.2;
+        const scaledPx =
+          singlePx !== null
+            ? computeWordLineHeightPx({
+                fontFamily: pFontStack,
+                eastAsiaFont: p.rPr.eastAsiaFont,
+                fontSizePx: effectiveFontSizePt * (4 / 3),
+                fontWeight: p.rPr.bold ? 'bold' : 'normal',
+                fontStyle: p.rPr.italic ? 'italic' : 'normal',
+                multiple: p.pPr.lineHeight,
+                text: pText,
+              })
+            : null;
+        const snapped = computeDocGridLineHeightPx({
+          docGrid: section?.docGrid,
+          snapToGrid,
+          lineRule: effectiveRule,
+          multiple: p.pPr.lineHeight,
+          hasOwnLineRule: p.pPr.hasOwnLineRule ?? false,
+          naturalLineHeightPx: naturalSinglePx,
+          text: pText,
+        });
+        const finalPx = snapped ?? scaledPx;
+        el.style.lineHeight = finalPx !== null ? `${finalPx}px` : String(p.pPr.lineHeight);
+        hasResolvedLineHeight = true;
+      } else {
+        el.style.lineHeight = String(p.pPr.lineHeight);
+        hasResolvedLineHeight = true;
+      }
+    } else if (effectiveRule === 'atLeast' && p.pPr.lineTwip !== undefined) {
+      const minPt = p.pPr.lineTwip / 20;
+      const minPx = minPt * (4 / 3);
+      if (hasActiveDocGrid && section?.docGrid) {
+        const pitchPt = section.docGrid.linePitchTwip / 20;
+        el.style.lineHeight = `${Math.max(minPt, pitchPt)}pt`;
+      } else {
+        const naturalPx = effectiveFontSizePt
+          ? (computeWordLineHeightPx({
+              fontFamily: pFontStack,
+              eastAsiaFont: p.rPr.eastAsiaFont,
+              fontSizePx: effectiveFontSizePt * (4 / 3),
+              fontWeight: p.rPr.bold ? 'bold' : 'normal',
+              fontStyle: p.rPr.italic ? 'italic' : 'normal',
+              text: pText,
+            }) ?? effectiveFontSizePt * (4 / 3) * 1.2)
+          : minPx;
+        el.style.lineHeight = `${Math.max(naturalPx, minPx)}px`;
+      }
+      hasResolvedLineHeight = true;
+      skipRunLineHeight = true;
     } else {
+      // Exact line height overrides both docGrid and run metrics.
       el.style.lineHeight = String(p.pPr.lineHeight);
+      hasResolvedLineHeight = true;
+      skipRunLineHeight = true;
     }
-  } else if (section?.docGrid && p.rPr.fontSizePt) {
+  } else if (section?.docGrid && effectiveFontSizePt) {
     const natural =
       computeWordLineHeightPx({
-        fontFamily: p.rPr.fontFamily,
+        fontFamily: pFontStack,
         eastAsiaFont: p.rPr.eastAsiaFont,
-        fontSizePx: p.rPr.fontSizePt * (4 / 3),
+        fontSizePx: effectiveFontSizePt * (4 / 3),
         fontWeight: p.rPr.bold ? 'bold' : 'normal',
+        fontStyle: p.rPr.italic ? 'italic' : 'normal',
         text: pText,
-      }) ?? p.rPr.fontSizePt * (4 / 3) * 1.2;
+      }) ?? effectiveFontSizePt * (4 / 3) * 1.2;
     const snapped = computeDocGridLineHeightPx({
       docGrid: section.docGrid,
-      snapToGrid: p.pPr.snapToGrid ?? true,
+      snapToGrid,
       lineRule: 'auto',
       multiple: 1,
       hasOwnLineRule: false,
       naturalLineHeightPx: natural,
       text: pText,
     });
-    if (snapped !== null) el.style.lineHeight = `${snapped}px`;
+    if (snapped !== null) {
+      el.style.lineHeight = `${snapped}px`;
+      hasResolvedLineHeight = true;
+    }
   }
   if (p.pPr.indentLeftPx !== undefined) el.style.marginLeft = `${p.pPr.indentLeftPx}px`;
   if (p.pPr.indentRightPx !== undefined) el.style.marginRight = `${p.pPr.indentRightPx}px`;
   if (p.pPr.firstLineIndentPx !== undefined) el.style.textIndent = `${p.pPr.firstLineIndentPx}px`;
   if (p.pPr.shadingColor) el.style.backgroundColor = p.pPr.shadingColor;
   if (p.pPr.borderBottom) el.style.borderBottom = p.pPr.borderBottom;
-  applyRunStyle(
-    el,
-    p.rPr,
-    typeof p.pPr.lineHeight === 'number' ? p.pPr.lineHeight : undefined,
-    pText,
-  );
+  applyRunStyle(el, p.rPr, runLineMultiple, pText, hasResolvedLineHeight);
 
   if (p.listMarker) {
     const marker = document.createElement('span');
@@ -503,7 +595,16 @@ function renderParagraph(
 
   for (const inline of p.inlines) {
     el.appendChild(
-      renderInlineSync(inline, mediaCache, asyncTasks, options, pageNumber, Boolean(p.pPr.hasDotLeaderTab)),
+      renderInlineSync(
+        inline,
+        mediaCache,
+        asyncTasks,
+        options,
+        pageNumber,
+        Boolean(p.pPr.hasDotLeaderTab),
+        runLineMultiple,
+        skipRunLineHeight,
+      ),
     );
   }
   if (p.pPr.hasDotLeaderTab && !p.inlines.some((it) => it.kind === 'hyperlink')) {
@@ -560,15 +661,31 @@ function renderTable(
       if (cell.borders?.right) td.style.borderRight = `${cell.borders.right.widthPx}px ${cell.borders.right.style} ${cell.borders.right.color}`;
       if (cell.borders?.bottom) td.style.borderBottom = `${cell.borders.bottom.widthPx}px ${cell.borders.bottom.style} ${cell.borders.bottom.color}`;
       if (cell.borders?.left) td.style.borderLeft = `${cell.borders.left.widthPx}px ${cell.borders.left.style} ${cell.borders.left.color}`;
+      let prevPara: DocxParagraph | null = null;
+      let prevParaEl: HTMLElement | null = null;
       for (const blk of cell.blocks) {
         if (blk.kind === 'paragraph') {
           const pEl = renderParagraph(blk, mediaCache, asyncTasks, options);
           if (blk.pPr.spaceAfterPt === undefined || blk.pPr.spaceAfterPt === 4) {
-            pEl.style.paddingBottom = '0';
+            pEl.style.marginBottom = '0';
+          }
+          if (
+            prevPara &&
+            prevParaEl &&
+            blk.pPr.contextualSpacing &&
+            prevPara.styleId &&
+            prevPara.styleId === blk.styleId
+          ) {
+            prevParaEl.style.marginBottom = '0';
+            pEl.style.paddingTop = '0';
           }
           td.appendChild(pEl);
+          prevPara = blk;
+          prevParaEl = pEl;
         } else if (blk.kind === 'table') {
           td.appendChild(renderTable(blk, mediaCache, asyncTasks, options));
+          prevPara = null;
+          prevParaEl = null;
         }
       }
       tr.appendChild(td);
@@ -686,6 +803,14 @@ export async function renderDocxDocument(
   wrapper.style.gap = '16px';
   wrapper.style.alignItems = 'center';
 
+  // Scoped spacing rules matching Word's pagination behaviour:
+  // discard before-spacing on continuation page starts, and discard after-spacing at page bottoms.
+  const styleEl = document.createElement('style');
+  styleEl.textContent =
+    '.ooxml-docx-page-body[data-page-start] > p:first-child { padding-top: 0pt !important; }\n' +
+    '.ooxml-docx-page-body > :last-child { margin-bottom: 0pt !important; }';
+  wrapper.appendChild(styleEl);
+
   const pageSlices = splitBlocksIntoPages(doc.blocks, doc.section);
   const surfaces: SurfaceHandle[] = [];
 
@@ -775,7 +900,7 @@ export async function renderDocxDocument(
       sec.pageSize.heightPx - sec.margins.topPx - sec.margins.bottomPx,
     );
 
-    const openNewPage = (): {
+    const openNewPage = (isContinuation = false): {
       pageEl: HTMLElement;
       bodyEl: HTMLElement;
       paths: string[];
@@ -785,6 +910,9 @@ export async function renderDocxDocument(
       const pageEl = createPageShell(sec, surfaces.length);
       const bodyEl = document.createElement('div');
       bodyEl.className = 'ooxml-docx-page-body';
+      if (isContinuation) {
+        bodyEl.dataset.pageStart = 'true';
+      }
       if (sec.cols && sec.cols.num > 1) {
         const hasWideTable = slice.blocks.some((b) => b.kind === 'table');
         if (!hasWideTable) {
@@ -844,15 +972,27 @@ export async function renderDocxDocument(
       });
     };
 
-    let current = openNewPage();
+    let current = openNewPage(!slice.isSectionStart);
     let currentBlocks: DocxBlock[] = [];
     let canMeasure = false;
+
+    const applyContextualSpacing = (el: HTMLElement, blk: DocxBlock): void => {
+      if (blk.kind !== 'paragraph' || !blk.pPr.contextualSpacing || !blk.styleId) return;
+      const prevIdx = currentBlocks.length - 1;
+      const prevBlk = currentBlocks[prevIdx];
+      const prevEl = current.elements[prevIdx];
+      if (prevBlk?.kind === 'paragraph' && prevEl && prevBlk.styleId === blk.styleId) {
+        prevEl.style.marginBottom = '0';
+        el.style.paddingTop = '0';
+      }
+    };
 
     const pushRendered = (
       blk: DocxBlock,
       el: HTMLElement,
       desc: PaginationBlockDescriptor,
     ): void => {
+      applyContextualSpacing(el, blk);
       current.bodyEl.appendChild(el);
       current.elements.push(el);
       current.descriptors.push(desc);
@@ -873,11 +1013,30 @@ export async function renderDocxDocument(
         pageBreakBefore: blk.kind === 'paragraph' ? blk.pPr.pageBreakBefore : false,
       };
 
+      const prevIdx = currentBlocks.length - 1;
+      const prevBlk = currentBlocks[prevIdx];
+      const prevEl = current.elements[prevIdx];
+      const savedPrevMarginBottom = prevEl?.style.marginBottom ?? '';
+      const savedElPaddingTop = el.style.paddingTop;
+      const appliedContextual =
+        blk.kind === 'paragraph' &&
+        Boolean(blk.pPr.contextualSpacing && blk.styleId) &&
+        prevBlk?.kind === 'paragraph' &&
+        Boolean(prevEl && prevBlk.styleId === blk.styleId);
+      if (appliedContextual && prevEl) {
+        prevEl.style.marginBottom = '0';
+        el.style.paddingTop = '0';
+      }
+
       current.bodyEl.appendChild(el);
       const height = measureBodyHeight(current.bodyEl);
       if (height > 0) canMeasure = true;
 
       if (canMeasure && current.elements.length > 0 && height > contentMaxHeight + 0.5) {
+        if (appliedContextual && prevEl) {
+          prevEl.style.marginBottom = savedPrevMarginBottom;
+          el.style.paddingTop = savedElPaddingTop;
+        }
         // Word never spawns a blank overflow page just to carry an empty/whitespace-only
         // spacer paragraph that follows real content.
         const isWhitespaceOnly =
@@ -927,7 +1086,7 @@ export async function renderDocxDocument(
             currentBlocks.push(blk);
 
             finalizePage(current, currentBlocks);
-            current = openNewPage();
+            current = openNewPage(true);
             currentBlocks = [];
 
             const contTbl = el.cloneNode(false) as HTMLTableElement;
@@ -956,10 +1115,11 @@ export async function renderDocxDocument(
           for (const carried of carryElements) carried.remove();
 
           finalizePage(current, currentBlocks);
-          current = openNewPage();
+          current = openNewPage(true);
           currentBlocks = [];
 
           carryElements.forEach((cEl, i) => {
+            applyContextualSpacing(cEl, carryBlocks[i]);
             current.bodyEl.appendChild(cEl);
             current.elements.push(cEl);
             current.descriptors.push(carryDescs[i]);

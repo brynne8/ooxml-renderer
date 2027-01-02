@@ -105,7 +105,42 @@ function normalizeHex(raw: string | undefined, theme?: DrawingTheme, themeColor?
   return undefined;
 }
 
-function parseRunProps(node: SafeXmlNode, theme: DrawingTheme): DocxRunStyle {
+const WORD_THEME_FONT_MAP: Record<string, string> = {
+  majorHAnsi: '+mj-lt',
+  minorHAnsi: '+mn-lt',
+  majorAscii: '+mj-lt',
+  minorAscii: '+mn-lt',
+  majorEastAsia: '+mj-ea',
+  minorEastAsia: '+mn-ea',
+  majorBidi: '+mj-cs',
+  minorBidi: '+mn-cs',
+};
+
+function langToEastAsiaScript(lang: string | undefined): string | undefined {
+  if (!lang) return undefined;
+  const lower = lang.toLowerCase();
+  if (lower.startsWith('ja')) return 'Jpan';
+  if (lower.startsWith('ko')) return 'Hang';
+  if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-mo' || lower.includes('hant')) return 'Hant';
+  if (lower.startsWith('zh')) return 'Hans';
+  return undefined;
+}
+
+function resolveWordThemeFont(
+  token: string | undefined,
+  theme: DrawingTheme,
+  eastAsiaScript?: string,
+): string | undefined {
+  if (!token) return undefined;
+  const mapped = WORD_THEME_FONT_MAP[token] ?? token;
+  return resolveThemeFontToken(mapped, theme, eastAsiaScript);
+}
+
+function parseRunProps(
+  node: SafeXmlNode,
+  theme: DrawingTheme,
+  eastAsiaScript?: string,
+): DocxRunStyle {
   const style: DocxRunStyle = {};
   if (!node.exists) return style;
 
@@ -113,13 +148,13 @@ function parseRunProps(node: SafeXmlNode, theme: DrawingTheme): DocxRunStyle {
   if (fonts.exists) {
     const eastAsia =
       fonts.attr('w:eastAsia') ??
-      resolveThemeFontToken(fonts.attr('w:eastAsiaTheme'), theme);
+      resolveWordThemeFont(fonts.attr('w:eastAsiaTheme'), theme, eastAsiaScript);
     if (eastAsia) style.eastAsiaFont = eastAsia;
     const raw =
       fonts.attr('w:ascii') ??
       fonts.attr('w:hAnsi') ??
       eastAsia ??
-      resolveThemeFontToken(fonts.attr('w:asciiTheme'), theme);
+      resolveWordThemeFont(fonts.attr('w:asciiTheme') ?? fonts.attr('w:hAnsiTheme'), theme, eastAsiaScript);
     if (raw) style.fontFamily = raw;
   }
 
@@ -178,6 +213,18 @@ function parseBorder(node: SafeXmlNode, theme: DrawingTheme): DocxBorder | undef
   return { color, widthPx: Math.max(0.75, eighthPtToPt(sz) * (96 / 72)), style };
 }
 
+function computeLineHeightValue(
+  lineTwip: number | undefined,
+  lineRule: 'auto' | 'exact' | 'atLeast' | undefined,
+): number | string | undefined {
+  if (lineTwip === undefined) return undefined;
+  const effectiveRule = lineRule ?? 'auto';
+  if (effectiveRule === 'auto') {
+    return Math.round((lineTwip / 240) * 1000) / 1000;
+  }
+  return `${twipToPt(lineTwip)}pt`;
+}
+
 function parseParagraphProps(node: SafeXmlNode, theme: DrawingTheme): DocxParagraphStyle {
   const style: DocxParagraphStyle = {};
   if (!node.exists) return style;
@@ -197,8 +244,6 @@ function parseParagraphProps(node: SafeXmlNode, theme: DrawingTheme): DocxParagr
     const after = spacing.numAttr('w:after');
     const line = spacing.numAttr('w:line');
     const rawRule = spacing.attr('w:lineRule');
-    const lineRule: 'auto' | 'exact' | 'atLeast' =
-      rawRule === 'exact' || rawRule === 'atLeast' ? rawRule : 'auto';
     if (before !== undefined) style.spaceBeforePt = twipToPt(before);
     if (after !== undefined) style.spaceAfterPt = twipToPt(after);
     if (spacing.attr('w:beforeAutospacing') !== undefined) {
@@ -207,15 +252,18 @@ function parseParagraphProps(node: SafeXmlNode, theme: DrawingTheme): DocxParagr
     if (spacing.attr('w:afterAutospacing') !== undefined) {
       style.afterAutospacing = spacing.boolAttr('w:afterAutospacing', false);
     }
-    if (line !== undefined) {
-      style.lineRule = lineRule;
-      style.hasOwnLineRule = rawRule !== undefined;
-      if (lineRule === 'auto') {
-        style.lineHeight = Math.round((line / 240) * 1000) / 1000;
-      } else {
-        style.lineHeight = `${twipToPt(line)}pt`;
-      }
+    // Leave lineRule undefined when omitted in XML so merging attribute-by-attribute
+    // does not clobber an inherited exact/atLeast rule with an implicit "auto".
+    if (rawRule === 'exact' || rawRule === 'atLeast' || rawRule === 'auto') {
+      style.lineRule = rawRule;
     }
+    if (line !== undefined) {
+      style.lineTwip = line;
+      style.lineHeight = computeLineHeightValue(line, style.lineRule);
+    }
+  }
+  if (node.child('contextualSpacing').exists) {
+    style.contextualSpacing = node.child('contextualSpacing').boolAttr('w:val', true);
   }
   if (node.child('snapToGrid').exists) {
     style.snapToGrid = node.child('snapToGrid').boolAttr('w:val', true);
@@ -285,7 +333,7 @@ function parseTableBorders(node: SafeXmlNode, theme: DrawingTheme): DocxTableBor
   };
 }
 
-function parseStyles(root: SafeXmlNode | null, theme: DrawingTheme): {
+function parseStyles(root: SafeXmlNode | null, theme: DrawingTheme, eastAsiaScript?: string): {
   styles: Map<string, DocxStyleDef>;
   defaultPPr: DocxParagraphStyle;
   defaultRPr: DocxRunStyle;
@@ -294,7 +342,7 @@ function parseStyles(root: SafeXmlNode | null, theme: DrawingTheme): {
   if (!root) return { styles, defaultPPr: {}, defaultRPr: {} };
 
   const defaultPPr = parseParagraphProps(root.path('docDefaults', 'pPrDefault', 'pPr'), theme);
-  const defaultRPr = parseRunProps(root.path('docDefaults', 'rPrDefault', 'rPr'), theme);
+  const defaultRPr = parseRunProps(root.path('docDefaults', 'rPrDefault', 'rPr'), theme, eastAsiaScript);
 
   for (const el of root.children('style')) {
     const id = el.attr('w:styleId');
@@ -323,7 +371,7 @@ function parseStyles(root: SafeXmlNode | null, theme: DrawingTheme): {
           if (!pType) continue;
           const pShd = part.path('tcPr', 'shd');
           tblStyleParts[pType] = {
-            rPr: part.child('rPr').exists ? parseRunProps(part.child('rPr'), theme) : undefined,
+            rPr: part.child('rPr').exists ? parseRunProps(part.child('rPr'), theme, eastAsiaScript) : undefined,
             shadingColor: pShd.exists
               ? normalizeHex(pShd.attr('w:fill'), theme, pShd.attr('w:themeFill'))
               : undefined,
@@ -340,7 +388,7 @@ function parseStyles(root: SafeXmlNode | null, theme: DrawingTheme): {
       basedOn: el.child('basedOn').attr('w:val'),
       isDefault: el.boolAttr('w:default', false) || undefined,
       pPr: parseParagraphProps(el.child('pPr'), theme),
-      rPr: parseRunProps(el.child('rPr'), theme),
+      rPr: parseRunProps(el.child('rPr'), theme, eastAsiaScript),
       tblBorders,
       tblCellShading,
       tblStyleParts,
@@ -355,7 +403,7 @@ function resolveStyleChain(
   styles: Map<string, DocxStyleDef>,
   basePPr: DocxParagraphStyle,
   baseRPr: DocxRunStyle,
-): { pPr: DocxParagraphStyle; rPr: DocxRunStyle } {
+): { pPr: DocxParagraphStyle; rPr: DocxRunStyle; resolvedStyleId?: string } {
   // Paragraphs without an explicit w:pStyle inherit from the default paragraph style (e.g. Normal).
   let startId = styleId;
   if (!startId) {
@@ -384,7 +432,10 @@ function resolveStyleChain(
     if (def.pPr) pPr = { ...pPr, ...def.pPr };
     if (def.rPr) rPr = { ...rPr, ...def.rPr };
   }
-  return { pPr, rPr };
+  if (pPr.lineTwip !== undefined) {
+    pPr.lineHeight = computeLineHeightValue(pPr.lineTwip, pPr.lineRule);
+  }
+  return { pPr, rPr, resolvedStyleId: startId };
 }
 
 function parseSectionProps(sectPr: SafeXmlNode): DocxSectionProps {
@@ -456,6 +507,7 @@ interface ParseContext {
   basePartPath: string;
   rels: RelationshipMap;
   theme: DrawingTheme;
+  eastAsiaScript?: string;
   styles: Map<string, DocxStyleDef>;
   defaultPPr: DocxParagraphStyle;
   defaultRPr: DocxRunStyle;
@@ -624,7 +676,7 @@ function parseDrawingInline(drawingNode: SafeXmlNode, ctx: ParseContext): DocxIn
 }
 
 function parseRunInlines(runNode: SafeXmlNode, inheritedRPr: DocxRunStyle, ctx: ParseContext): DocxInline[] {
-  const localRPr = parseRunProps(runNode.child('rPr'), ctx.theme);
+  const localRPr = parseRunProps(runNode.child('rPr'), ctx.theme, ctx.eastAsiaScript);
   const mergedStyle: DocxRunStyle = { ...inheritedRPr, ...localRPr };
   const inlines: DocxInline[] = [];
 
@@ -671,8 +723,13 @@ function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): Do
   const styleId = pPrNode.child('pStyle').attr('w:val');
   const inherited = resolveStyleChain(styleId, ctx.styles, ctx.defaultPPr, ctx.defaultRPr);
   const localPPr = parseParagraphProps(pPrNode, ctx.theme);
-  const markRPr = parseRunProps(pPrNode.child('rPr'), ctx.theme);
+  const markRPr = parseRunProps(pPrNode.child('rPr'), ctx.theme, ctx.eastAsiaScript);
   const pPr: DocxParagraphStyle = { ...inherited.pPr, ...localPPr };
+  if (pPr.lineTwip !== undefined) {
+    pPr.lineHeight = computeLineHeightValue(pPr.lineTwip, pPr.lineRule);
+  }
+  // Matches Word/docx-renderer: tracks whether the paragraph itself declares w:line.
+  pPr.hasOwnLineRule = localPPr.lineTwip !== undefined;
   const rPr: DocxRunStyle = { ...inherited.rPr, ...markRPr };
   const inlines: DocxInline[] = [];
 
@@ -702,7 +759,7 @@ function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): Do
         if (fieldPhase === 'result') {
           const trimmed = fieldInstr.trim().toUpperCase();
           if (trimmed.startsWith('PAGE')) {
-            const localRPr = parseRunProps(child.child('rPr'), ctx.theme);
+            const localRPr = parseRunProps(child.child('rPr'), ctx.theme, ctx.eastAsiaScript);
             inlines.push({
               kind: 'field',
               fieldName: 'PAGE',
@@ -712,7 +769,7 @@ function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): Do
             break;
           }
           if (trimmed.startsWith('NUMPAGES')) {
-            const localRPr = parseRunProps(child.child('rPr'), ctx.theme);
+            const localRPr = parseRunProps(child.child('rPr'), ctx.theme, ctx.eastAsiaScript);
             inlines.push({
               kind: 'field',
               fieldName: 'NUMPAGES',
@@ -765,7 +822,7 @@ function parseParagraph(pNode: SafeXmlNode, path: string, ctx: ParseContext): Do
   const listMarker =
     pPr.numId !== undefined ? (ctx.counters.next(pPr.numId, pPr.ilvl ?? 0) ?? undefined) : undefined;
 
-  return { kind: 'paragraph', path, styleId, pPr, rPr, listMarker, inlines };
+  return { kind: 'paragraph', path, styleId: inherited.resolvedStyleId, pPr, rPr, listMarker, inlines };
 }
 
 function parseTable(tblNode: SafeXmlNode, path: string, ctx: ParseContext): DocxTable {
@@ -981,12 +1038,21 @@ export async function parseDocx(
   const themeXml = await pkg.readXml(themePath);
   const theme = themeXml ? parseDrawingTheme(themeXml) : createDefaultTheme();
 
+  const settingsRel = findRelationshipByType(docRels, 'settings');
+  const settingsPath = settingsRel
+    ? resolveRelationshipTarget(documentPath, settingsRel.target)
+    : 'word/settings.xml';
+  const settingsXml = await pkg.readXml(settingsPath);
+  const eastAsiaScript = langToEastAsiaScript(
+    settingsXml?.child('themeFontLang').attr('w:eastAsia'),
+  );
+
   const stylesRel = findRelationshipByType(docRels, 'styles');
   const stylesPath = stylesRel
     ? resolveRelationshipTarget(documentPath, stylesRel.target)
     : 'word/styles.xml';
   const stylesXml = await pkg.readXml(stylesPath);
-  const { styles, defaultPPr, defaultRPr } = parseStyles(stylesXml, theme);
+  const { styles, defaultPPr, defaultRPr } = parseStyles(stylesXml, theme, eastAsiaScript);
 
   const numberingRel = findRelationshipByType(docRels, 'numbering');
   const numberingPath = numberingRel
@@ -1005,6 +1071,7 @@ export async function parseDocx(
     basePartPath: documentPath,
     rels: docRels,
     theme,
+    eastAsiaScript,
     styles,
     defaultPPr,
     defaultRPr,

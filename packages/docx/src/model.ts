@@ -59,7 +59,9 @@ export interface DocxParagraphStyle {
   spaceAfterPt?: number;
   beforeAutospacing?: boolean;
   afterAutospacing?: boolean;
+  contextualSpacing?: boolean;
   lineHeight?: number | string;
+  lineTwip?: number;
   lineRule?: 'auto' | 'exact' | 'atLeast';
   hasOwnLineRule?: boolean;
   snapToGrid?: boolean;
