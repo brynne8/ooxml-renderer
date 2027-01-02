@@ -5,6 +5,7 @@ export * from './geometry';
 export * from './fill';
 export * from './effects';
 export * from './text-props';
+export * from './text-run';
 export * from './svg-renderer';
 export * from './font-resolver';
 export * from './picture';

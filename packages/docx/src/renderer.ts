@@ -5,8 +5,9 @@
 import { MediaUrlCache, type ExternalMediaPolicy } from '@ooxml-renderer/core';
 import {
   applySrcRectCrop,
+  applyTextRunStyle,
   attachImageSource,
-  cssFontFamilyStack,
+  expandedTextFontStack,
   formatCssTransform,
   renderDrawingShapeSvg,
 } from '@ooxml-renderer/drawingml';
@@ -58,12 +59,6 @@ export interface DocxRenderResult extends RenderResultBase {
   document: DocxDocument;
 }
 
-function expandedFontStack(style: DocxRunStyle): string | undefined {
-  if (!style.fontFamily && !style.eastAsiaFont) return undefined;
-  const list = [style.fontFamily, style.eastAsiaFont].filter((f): f is string => Boolean(f));
-  return list.length > 0 ? cssFontFamilyStack(list) : undefined;
-}
-
 function applyRunStyle(
   el: HTMLElement,
   style: DocxRunStyle,
@@ -71,33 +66,20 @@ function applyRunStyle(
   text?: string,
   skipLineHeight = false,
 ): void {
-  const stack = expandedFontStack(style);
-  if (stack) {
-    el.style.fontFamily = stack;
+  applyTextRunStyle(el, style);
+  if (style.fontSizePt && !skipLineHeight) {
+    const stack = expandedTextFontStack(style);
+    const px = computeWordLineHeightPx({
+      fontFamily: stack,
+      eastAsiaFont: style.eastAsiaFont,
+      fontSizePx: style.fontSizePt * (4 / 3),
+      fontWeight: style.bold ? 'bold' : 'normal',
+      fontStyle: style.italic ? 'italic' : 'normal',
+      multiple: lineMultiple,
+      text,
+    });
+    if (px !== null) el.style.lineHeight = `${px}px`;
   }
-  if (style.fontSizePt) {
-    el.style.fontSize = `${style.fontSizePt}pt`;
-    if (!skipLineHeight) {
-      const px = computeWordLineHeightPx({
-        fontFamily: stack,
-        eastAsiaFont: style.eastAsiaFont,
-        fontSizePx: style.fontSizePt * (4 / 3),
-        fontWeight: style.bold ? 'bold' : 'normal',
-        fontStyle: style.italic ? 'italic' : 'normal',
-        multiple: lineMultiple,
-        text,
-      });
-      if (px !== null) el.style.lineHeight = `${px}px`;
-    }
-  }
-  if (style.bold) el.style.fontWeight = 'bold';
-  if (style.italic) el.style.fontStyle = 'italic';
-  const dec: string[] = [];
-  if (style.underline) dec.push('underline');
-  if (style.strike) dec.push('line-through');
-  if (dec.length) el.style.textDecoration = dec.join(' ');
-  if (style.color) el.style.color = style.color;
-  if (style.backgroundColor) el.style.backgroundColor = style.backgroundColor;
 }
 
 function collectInlineText(inlines: readonly DocxInline[]): string {
@@ -384,7 +366,7 @@ function renderParagraph(
     }
   }
   const pText = collectInlineText(p.inlines);
-  const pFontStack = expandedFontStack(p.rPr);
+  const pFontStack = expandedTextFontStack(p.rPr);
   const firstRunStyle = p.inlines.find((it) => it.kind === 'text')?.style;
   const effectiveFontSizePt = p.rPr.fontSizePt ?? firstRunStyle?.fontSizePt;
   const effectiveRule = p.pPr.lineRule ?? 'auto';

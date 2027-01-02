@@ -10,8 +10,8 @@ import {
 } from '@ooxml-renderer/core';
 import {
   applySrcRectCrop,
+  applyTextRunStyle,
   attachImageSource,
-  cssFontFamilyStack,
   fillToCssBackground,
   formatCssTransform,
   getOoxmlPresetTextRectangle,
@@ -191,15 +191,11 @@ function renderTextBody(tb: PptxTextBody, container: HTMLElement, boxHeightPx?: 
           el.rel = 'noopener noreferrer';
         }
         el.textContent = item.text;
-        if (item.style.fontFamily) el.style.fontFamily = cssFontFamilyStack(item.style.fontFamily);
-        if (item.style.fontSizePt) {
-          const scaled = tb.fontScale ? item.style.fontSizePt * tb.fontScale : item.style.fontSizePt;
-          el.style.fontSize = `${Math.round(scaled * 100) / 100}pt`;
-        }
-        if (item.style.bold) el.style.fontWeight = 'bold';
-        if (item.style.italic) el.style.fontStyle = 'italic';
-        if (item.style.underline) el.style.textDecoration = 'underline';
-        if (item.style.color) el.style.color = item.style.color;
+        const scaledFontSizePt =
+          item.style.fontSizePt && tb.fontScale
+            ? item.style.fontSizePt * tb.fontScale
+            : item.style.fontSizePt;
+        applyTextRunStyle(el, { ...item.style, fontSizePt: scaledFontSizePt });
         const shiftEm = pptxBaselineShiftEm(item.style.fontFamily);
         if (shiftEm && item.style.fontSizePt) {
           const scaledPx = ptToPx(tb.fontScale ? item.style.fontSizePt * tb.fontScale : item.style.fontSizePt);
